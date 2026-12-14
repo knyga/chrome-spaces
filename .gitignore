@@ -1,0 +1,23 @@
+# Build products and local installations
+.build/
+.swiftpm/
+dist/
+*.app/
+*.dSYM/
+.DS_Store
+
+# Local reports, snapshots, profile data and credentials
+.local-state/
+~/
+.env
+.env.*
+!.env.example
+*.log
+*.p12
+*.p8
+*.key
+*.mobileprovision
+.aws/
+.ssh/
+docs/*-results.json
+launchers.json

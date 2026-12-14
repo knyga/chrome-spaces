@@ -1,0 +1,123 @@
+# Chrome Spaces
+
+A native macOS app for Arc-style Chrome profile switching, with a compact overlay, global shortcuts, and per-profile Dock launchers.
+
+Keep work, personal, and other Chrome profiles within reach. Chrome Spaces places profile avatars at the bottom of Chrome's vertical tab sidebar, letting you switch profiles without opening the Profiles menu each time. When the sidebar is narrow, the overlay shows only the active profile's avatar.
+
+**Experimental, source-only release.** Built with AppKit and SwiftUI, with no Electron, external packages, browser extension, analytics, or external service. Not affiliated with Google or Arc.
+
+## Features
+
+- Discover existing Chrome profiles, display names, and locally cached avatars.
+- Switch through Chrome's own Profiles menu, reusing an existing window when possible.
+- Highlight the active profile and show its name on hover.
+- Collapse to the current profile avatar when the sidebar is too narrow for the profile row.
+- Blend into light, dark, and custom Chrome sidebar themes with a transparent overlay.
+- Follow the active Chrome window and hide when another application is foreground.
+- Configure global shortcuts from the menu bar.
+- Optionally minimize other Chrome windows for a single-window experience.
+- Preserve window position and size across switches.
+- Prefer vertical tabs automatically (currently English-language Chrome menus).
+- Optionally create profile-specific Dock launchers and keep their icons current.
+
+Chrome still owns separate windows for each profile. The single-window mode minimizes windows; it does not combine profiles into one Chrome window.
+
+## Requirements
+
+- macOS 13 or later; Apple Silicon is the platform tested locally.
+- Swift 5.9 or later and Apple Command Line Tools (`xcode-select --install`).
+- Google Chrome with native vertical tabs available and enabled.
+- Accessibility permission for Chrome Spaces.
+
+Chrome's Accessibility tree and native menus can change between versions. Fullscreen, multi-monitor interaction, and localized menus need broader testing; see [validation and limitations](docs/validation.md).
+
+## Build and run
+
+Clone or download this repository, then run these commands from its root directory:
+
+```sh
+./scripts/build-app.sh
+open 'dist/Chrome Spaces.app'
+```
+
+Use the menu bar icon → **Enable Accessibility…**, then enable Chrome Spaces in **System Settings → Privacy & Security → Accessibility**. No Screen Recording, Input Monitoring, or Automation permission is requested.
+
+Open Chrome with vertical tabs enabled. Expand its sidebar to see the profile row, then click an avatar to switch. Hover over an avatar to see the profile name. Chrome Spaces follows the active Chrome window and hides its overlay when you switch to another app.
+
+### Rebuilding and Accessibility permission
+
+The build is ad-hoc signed and not notarized. Quit Chrome Spaces before replacing its app bundle. Rebuilding changes its signature and may invalidate Accessibility approval. If re-enabling the entry is ineffective, reset only this app's grant, then add/enable the current app again:
+
+```sh
+tccutil reset Accessibility dev.chromespaces.app
+```
+
+A stable Developer ID signature is recommended for distribution. Keep one installed copy of the app. If you move it after creating Dock launchers, regenerate the launchers with the new app path.
+
+## Controls
+
+- Click a profile icon to switch. Scroll horizontally if not all icons fit.
+- With a narrow or collapsed sidebar, the overlay displays the active profile only. Expand the sidebar to use the profile row, or switch with a configured keyboard shortcut.
+- **Show Only Active Profile** minimizes other regular Chrome windows, including additional windows of the same profile. Disabling it or quitting normally restores windows the mode minimized. Manually minimized windows are left alone. Native fullscreen windows are not forced out of fullscreen.
+- **Prefer Vertical Tabs** is on by default. It uses Chrome's native menu command; disabling it stops enforcement but does not revert settings already applied.
+- **Keyboard Shortcuts → profile → Record Shortcut…** records a modifier/key combination. Escape cancels. **Set ⌃⌥1–9 Defaults** assigns shortcuts in the displayed order.
+- **Refresh Profiles**, **Bottom Spacing**, and **Show Sidebar Overlay** are available from the menu bar.
+
+The overlay cannot reserve space inside Chrome, so it may cover tabs near the sidebar bottom. Profiles with indistinguishable display names are rejected instead of guessed. Missing avatar files use monograms.
+
+## Optional Dock launchers
+
+This is a separate, opt-in setup. Launchers are shortcuts with profile icons; they do not own Chrome's windows or show per-profile running state.
+
+```sh
+swift build -c release --product ProfileLauncher
+swift build -c release --product CreateLaunchers
+.build/release/CreateLaunchers "$PWD/dist/Chrome Spaces.app" \
+  "$PWD/.build/release/ProfileLauncher" "$HOME/Applications/Chrome Spaces Profiles"
+```
+
+To pin them, the following commands **also enable the global Dock setting “Minimize windows into application icon”** and restart Dock. Existing Dock entries are preserved; a preference backup is saved locally.
+
+```sh
+swift scripts/pin-launchers.swift \
+  "$HOME/Applications/Chrome Spaces Profiles/launchers.json" \
+  "$PWD/.local-state/dock-before-launchers.plist"
+killall Dock
+```
+
+For automatic icon/name updates and cleanup after deleting Chrome profiles:
+
+```sh
+./scripts/install-icon-sync.sh
+```
+
+The native helper starts at login and checks every three seconds. It updates only changed icons. After a profile is absent from two valid snapshots at least three seconds apart, its generated launcher moves to Trash and its Dock entry is removed. Hidden profiles are not treated as deleted. Dock briefly reloads when entries or icons change. Newly created profiles are not automatically pinned; rerun launcher generation for those.
+
+The helper updates and re-signs generated launcher bundles only. It never edits Chrome's profile files. See [privacy and local data](docs/privacy.md) and [uninstalling](docs/uninstall.md).
+
+## Development and checks
+
+```sh
+swift build
+swift run ChromeSpacesChecks
+```
+
+The standalone check runner works with Command Line Tools without XCTest. CI runs it and builds the app on macOS. Live diagnostics below read your actual Chrome state; their output may contain profile names and local paths. Do not post it without reviewing it.
+
+```sh
+.build/debug/ChromeSpaces --list-profiles
+.build/debug/ChromeSpaces --diagnose
+.build/debug/ChromeSpaces --runtime-status
+```
+
+For an explicit real switch, pass a directory ID printed by `--list-profiles`:
+
+```sh
+.build/debug/ChromeSpaces --switch 'Profile 1'
+```
+
+[Contributing](CONTRIBUTING.md) · [Native integration](docs/native-integration.md) · [Validation](docs/validation.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## License
+
+[MIT](LICENSE). Chromium-derived portions retain the notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
