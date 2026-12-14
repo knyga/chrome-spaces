@@ -6,6 +6,18 @@ Keep work, personal, and other Chrome profiles within reach. Chrome Spaces place
 
 **Experimental, source-only release.** Built with AppKit and SwiftUI, with no Electron, external packages, browser extension, analytics, or external service. Not affiliated with Google or Arc.
 
+## Preview
+
+**Expanded vertical tabs sidebar** — the profile row sits at the bottom. Click an avatar to switch; the blue ring marks the active profile.
+
+![Light preview with an expanded vertical tabs sidebar and three profile buttons at the bottom](docs/images/expanded-sidebar.png)
+
+**Collapsed sidebar** — only the active profile is shown. Expand the sidebar to see the full profile row again.
+
+![Dark preview with a collapsed vertical tabs sidebar and the active profile button at the bottom](docs/images/collapsed-sidebar.png)
+
+These previews render the app's native profile controls with synthetic profiles in an illustrative browser layout. They contain no personal tabs, accounts, or profile photos; Chrome's surrounding controls vary by version and theme.
+
 ## Features
 
 - Discover existing Chrome profiles, display names, and locally cached avatars.
@@ -42,7 +54,17 @@ open 'dist/Chrome Spaces.app'
 
 Use the menu bar icon → **Enable Accessibility…**, then enable Chrome Spaces in **System Settings → Privacy & Security → Accessibility**. No Screen Recording, Input Monitoring, or Automation permission is requested.
 
-Open Chrome with vertical tabs enabled. Expand its sidebar to see the profile row, then click an avatar to switch. Hover over an avatar to see the profile name. Chrome Spaces follows the active Chrome window and hides its overlay when you switch to another app.
+### Required: use the expanded vertical tabs sidebar
+
+Chrome's tabs must appear in the **left-hand sidebar (tab drawer)**, as in the preview above, instead of the horizontal tab strip across the top.
+
+1. In Chrome, use **Show Tabs Vertically** to move tabs into the sidebar. This requires a Chrome version with native vertical tabs available.
+2. Use Chrome's sidebar expand/collapse button near the top-left to **expand the tab drawer**, so tab titles are visible. Widen it if needed to show the full profile row.
+3. Open Chrome Spaces. Its profile avatars appear at the bottom of the sidebar. Click an avatar to switch; hover over it to see the profile name.
+
+Chrome Spaces enables **Prefer Vertical Tabs** by default and attempts to select Chrome's native command automatically on English-language Chrome. If it does not switch the layout, enable vertical tabs manually. The overlay needs a detectable vertical sidebar to appear.
+
+Collapsing the sidebar shows only the active profile's avatar. Expand it again to select from the full row. Chrome Spaces follows the active Chrome window and hides its overlay when you switch to another app.
 
 ### Rebuilding and Accessibility permission
 
