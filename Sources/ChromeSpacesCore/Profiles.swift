@@ -107,6 +107,23 @@ public enum ProfileMatching {
 }
 
 public enum OverlayGeometry {
+    public static func isSidebar(_ rect: CGRect, _ window: CGRect) -> Bool {
+        guard rect.width >= 40, rect.width < window.width * 0.65,
+              abs(rect.minX - window.minX) < 30, rect.intersects(window) else { return false }
+        // Short vertical lists start below the toolbar. Horizontal tabs sit at the top.
+        return rect.height > window.height * 0.5 ||
+            (rect.height > 0 && rect.minY >= window.minY + 40)
+    }
+
+    /// AXTabGroup height follows tab content in some Chrome layouts. Use it only
+    /// for horizontal placement; anchor vertically to the browser window.
+    public static func frame(axWindow: CGRect, sidebar: CGRect, primaryScreenHeight: CGFloat,
+                             profileCount: Int, bottomInset: CGFloat) -> CGRect {
+        let column = CGRect(x: sidebar.minX, y: axWindow.minY,
+                            width: sidebar.width, height: axWindow.height)
+        return frame(window: cocoaRect(axRect: column, primaryScreenHeight: primaryScreenHeight),
+                     sidebarWidth: sidebar.width, profileCount: profileCount, bottomInset: bottomInset)
+    }
     public static func cocoaRect(axRect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
         CGRect(x: axRect.minX, y: primaryScreenHeight - axRect.maxY, width: axRect.width, height: axRect.height)
     }

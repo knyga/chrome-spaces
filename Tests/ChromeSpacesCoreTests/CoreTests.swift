@@ -72,9 +72,22 @@ final class CoreTests {
 
 @main struct Checks {
     static func main() throws {
+        for (major, minor, expected) in [(26, 6, "Accessibility"), (27, 2, "Device Control and Data Access"),
+                                         (27, 3, "System & App Protection Override")] {
+            XCTAssertEqual(ChromePermission.pane(for: .init(majorVersion: major, minorVersion: minor, patchVersion: 1)), expected)
+        }
+        print("PASS: privacy pane names across macOS versions")
         try checkLauncherSync()
         checkPlacementAndLinks()
+        checkProfilePagination()
+        checkOverlayAnchor()
         checkSingleWindowMode()
+        let fallback = MenuProfiles.parse(["Alex (Work)", "Home", "Home", "", "Edit…", "", "Add Profile…"])
+        XCTAssertEqual(fallback.map(\.name), ["Work", "Home", "Home"])
+        XCTAssertEqual(Set(fallback.map(\.id)).count, 3)
+        XCTAssertEqual(fallback.contains { ProfileDiscovery.isSafeComponent($0.id) }, false)
+        XCTAssertNil(ProfileMatching.uniqueID(for: "Home", profiles: fallback))
+        XCTAssertEqual(MenuProfiles.parse(["Edit…"]), [])
         let tests = CoreTests()
         try tests.testChromeDisplayNamesAndOmittedProfiles()
         try tests.testDefaultNamesDisambiguatedLikeChrome()

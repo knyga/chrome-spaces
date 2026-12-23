@@ -25,7 +25,7 @@ These previews render the app's native profile controls with synthetic profiles 
 - Highlight the active profile and show its name on hover.
 - Collapse to the current profile avatar when the sidebar is too narrow for the profile row.
 - Blend into light, dark, and custom Chrome sidebar themes with a transparent overlay.
-- Follow the active Chrome window and hide when another application is foreground.
+- Follow the active Chrome window and keep the switcher visible when working side by side with another app.
 - Configure global shortcuts from the menu bar.
 - Optionally minimize other Chrome windows for a single-window experience.
 - Preserve window position and size across switches.
@@ -52,7 +52,9 @@ Clone or download this repository, then run these commands from its root directo
 open 'dist/Chrome Spaces.app'
 ```
 
-Use the menu bar icon → **Enable Accessibility…**, then enable Chrome Spaces in **System Settings → Privacy & Security → Accessibility**. No Screen Recording, Input Monitoring, or Automation permission is requested.
+In **System Settings → Privacy & Security**, add the copy of Chrome Spaces you actually run. On macOS 27.3 and later, open **System & App Protection Override**. If offered **Choose Apps**, select **Google Chrome** only. Complete any authentication prompt. See [Apple’s guide to app-specific control](https://support.apple.com/en-us/149699). Earlier versions may call the pane **Device Control and Data Access** or **Accessibility**.
+
+To check the running app, use `"dist/Chrome Spaces.app/Contents/MacOS/ChromeSpaces" --runtime-status`. With Chrome open, look for `trusted: true` and `chromeMenuBar: readable`. An unavailable menu bar can mean Chrome is still starting or access to Google Chrome is missing. The sidebar must also be visible for the overlay to appear.
 
 ### Required: use the expanded vertical tabs sidebar
 
@@ -62,23 +64,25 @@ Chrome's tabs must appear in the **left-hand sidebar (tab drawer)**, as in the p
 2. Use Chrome's sidebar expand/collapse button near the top-left to **expand the tab drawer**, so tab titles are visible. Widen it if needed to show the full profile row.
 3. Open Chrome Spaces. Its profile avatars appear at the bottom of the sidebar. Click an avatar to switch; hover over it to see the profile name.
 
-Chrome Spaces enables **Prefer Vertical Tabs** by default and attempts to select Chrome's native command automatically on English-language Chrome. If it does not switch the layout, enable vertical tabs manually. The overlay needs a detectable vertical sidebar to appear.
+Chrome Spaces enables **Prefer Vertical Tabs** by default and tries Chrome’s native command once when it detects horizontal tabs in a focused window on English-language Chrome. To retry in the same window, toggle **Prefer Vertical Tabs** off and on. If it does not switch the layout, enable vertical tabs manually. The overlay needs a detectable vertical sidebar to appear.
 
 Collapsing the sidebar shows only the active profile's avatar. Expand it again to select from the full row. Chrome Spaces follows the active Chrome window and hides its overlay when you switch to another app.
 
+### When macOS blocks Chrome’s profile files
+
+A warning triangle next to **Chrome Spaces** in the menu bar means Accessibility is unavailable. The app rechecks every three seconds and reconnects when access returns.
+
+With Chrome running, Chrome Spaces can use the English **Profiles** menu through Accessibility. It rechecks the menu every three seconds and uses matching Dock launcher icons or initials. Directory-based shortcuts and Dock links are unavailable in this mode. Select **Refresh Profiles** to retry file access.
+
 ### Rebuilding and Accessibility permission
 
-The build is ad-hoc signed and not notarized. Quit Chrome Spaces before replacing its app bundle. Rebuilding changes its signature and may invalidate Accessibility approval. If re-enabling the entry is ineffective, reset only this app's grant, then add/enable the current app again:
-
-```sh
-tccutil reset Accessibility dev.chromespaces.app
-```
+The build is ad-hoc signed and not notarized. Quit Chrome Spaces before replacing its app bundle. Rebuilding changes its signature and may invalidate Accessibility approval. If an entry is stale, remove only that entry and add the current app again. If the app is already absent, go straight to adding it.
 
 A stable Developer ID signature is recommended for distribution. Keep one installed copy of the app. If you move it after creating Dock launchers, regenerate the launchers with the new app path.
 
 ## Controls
 
-- Click a profile icon to switch. Scroll horizontally if not all icons fit.
+- Click a profile icon to switch. If the icons don’t fit in one row, scroll horizontally to reach the rest.
 - With a narrow or collapsed sidebar, the overlay displays the active profile only. Expand the sidebar to use the profile row, or switch with a configured keyboard shortcut.
 - **Show Only Active Profile** minimizes other regular Chrome windows, including additional windows of the same profile. Disabling it or quitting normally restores windows the mode minimized. Manually minimized windows are left alone. Native fullscreen windows are not forced out of fullscreen.
 - **Prefer Vertical Tabs** is on by default. It uses Chrome's native menu command; disabling it stops enforcement but does not revert settings already applied.
@@ -122,6 +126,7 @@ The helper updates and re-signs generated launcher bundles only. It never edits 
 ```sh
 swift build
 swift run ChromeSpacesChecks
+./scripts/check-panel.sh  # Offscreen rendering with synthetic profiles in a macOS desktop session
 ```
 
 The standalone check runner works with Command Line Tools without XCTest. CI runs it and builds the app on macOS. Live diagnostics below read your actual Chrome state; their output may contain profile names and local paths. Do not post it without reviewing it.

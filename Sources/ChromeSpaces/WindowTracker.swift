@@ -11,6 +11,7 @@ final class WindowTracker {
     private var tokens: [NSObjectProtocol] = []
     private var fallback: Timer?
     private var sidebar: AXUIElement?
+    var cachedSidebarRect: CGRect? { sidebar.flatMap(AX.rect) }
     private var lastWindow: AXUIElement?
 
     init(access: ChromeAccess) {
@@ -74,7 +75,7 @@ final class WindowTracker {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: work)
     }
     func sidebarRect(window: AXUIElement, windowRect: CGRect) -> CGRect? {
-        if let lastWindow, CFEqual(lastWindow, window), let sidebar, let rect = AX.rect(sidebar), isSidebar(rect, windowRect) { return rect }
+        if let lastWindow, CFEqual(lastWindow, window), let sidebar, let rect = AX.rect(sidebar), OverlayGeometry.isSidebar(rect, windowRect) { return rect }
         sidebar = nil; lastWindow = window
         // Search browser chrome only, never web content or tab children. Hard bound protects large trees.
         var queue: [(AXUIElement, Int)] = [(window, 0)]; var index = 0
@@ -82,16 +83,13 @@ final class WindowTracker {
             let (element, depth) = queue[index]; index += 1
             let role = AX.string(element, kAXRoleAttribute)
             if role == "AXWebArea" || role == kAXScrollAreaRole { continue }
-            if role == kAXTabGroupRole, let rect = AX.rect(element), isSidebar(rect, windowRect) {
+            if role == kAXTabGroupRole, let rect = AX.rect(element), OverlayGeometry.isSidebar(rect, windowRect) {
                 sidebar = element
                 return rect
             }
             if depth < 7 { queue.append(contentsOf: AX.children(element).map { ($0, depth + 1) }) }
         }
         return nil
-    }
-    private func isSidebar(_ rect: CGRect, _ window: CGRect) -> Bool {
-        rect.width >= 40 && rect.width < window.width * 0.65 && rect.height > window.height * 0.5 && abs(rect.minX - window.minX) < 30
     }
     private func disconnect() {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }

@@ -22,11 +22,20 @@ public enum AX {
     }
 }
 
+public enum ChromePermission {
+    public static func pane(for version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        if version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3) {
+            return "System & App Protection Override"
+        }
+        return version.majorVersion == 27 ? "Device Control and Data Access" : "Accessibility"
+    }
+}
+
 public enum SwitchError: LocalizedError {
     case permission, unavailable, ambiguous, failed(Int32), timeout
     public var errorDescription: String? {
         switch self {
-        case .permission: return "Enable Accessibility for Chrome Spaces in System Settings, then try again."
+        case .permission: return "Allow Chrome Spaces to control Google Chrome in Privacy & Security → \(ChromePermission.pane())."
         case .unavailable: return "Chrome’s Profiles menu is unavailable. Open a regular Chrome window and refresh profiles."
         case .ambiguous: return "This profile cannot be identified uniquely in Chrome’s menu. Give duplicate profiles distinct names in Chrome."
         case .failed(let code): return "Chrome did not accept the profile switch (Accessibility error \(code))."
@@ -44,6 +53,12 @@ public final class ChromeAccess {
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.25)
         return element
+    }
+    // Global trust alone does not demonstrate access to this specific app.
+    // An absent menu bar can also mean Chrome is still starting up.
+    public var menuBarReadable: Bool? {
+        guard AXIsProcessTrusted(), let app = axApplication else { return nil }
+        return AX.element(app, kAXMenuBarAttribute) != nil
     }
     public var focusedWindow: AXUIElement? {
         guard let app = axApplication else { return nil }
@@ -84,7 +99,7 @@ public final class ChromeAccess {
         application?.activate(options: [])
     }
     public func launch(_ profile: ChromeProfile) throws {
-        guard application == nil else { throw SwitchError.unavailable }
+        guard application == nil, ProfileDiscovery.isSafeComponent(profile.id) else { throw SwitchError.unavailable }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundleID) else { throw SwitchError.unavailable }
         let process = Process()
         process.executableURL = url.appendingPathComponent("Contents/MacOS/Google Chrome")

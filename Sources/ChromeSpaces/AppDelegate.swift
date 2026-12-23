@@ -10,6 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var singleWindow = SingleWindowMode(backend: access)
     private var panel: OverlayPanel!
     private var tracker: WindowTracker!
+    private var rail = SidebarWidth()
+    private var trackedWindow: CGRect?
+    private var lastPointer = CGPoint.zero
+    private var nextVisibilityCheck: TimeInterval = 0
+    private var sampleUntil: TimeInterval = 0
+    private var railTimer: Timer?
     private let hotKeys = HotKeys()
     private var statusItem: NSStatusItem!
     private var shortcutMap: [String: Shortcut] = [:]
@@ -17,7 +23,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var reloadWork: DispatchWorkItem?
     private var switchWork: DispatchWorkItem?
     private var message: String?
-    private var lastReload = Date.distantPast
+    private var usingMenu = false
+    private var trusted = AXIsProcessTrusted()
+    private func statusMessage(trusted: Bool, menuBarReadable: Bool?) -> String? {
+        if !trusted { return SwitchError.permission.localizedDescription }
+        if menuBarReadable == false {
+            return "Chrome’s menu bar is unavailable. Check Google Chrome access in \(ChromePermission.pane())."
+        }
+        if let message { return message }
+        guard usingMenu else { return nil }
+        return model.profiles.isEmpty
+            ? "Open a Chrome window with an English Profiles menu to show the switcher."
+            : "Using Chrome’s Profiles menu. Profile directory links are unavailable."
+    }
     private var recorder: Any?
     private var recordingAlert: NSAlert?
     private var diagnosticToken: NSObjectProtocol?
@@ -25,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         get { UserDefaults.standard.object(forKey: "overlayEnabled") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "overlayEnabled") }
     }
-    private var lastVerticalAttempt = Date.distantPast
+    // Chrome's menu command can toggle the layout. Never repeat it on timer ticks.
+    private var verticalAttemptWindow: AXUIElement?
     private var preferVerticalTabs: Bool {
         get { UserDefaults.standard.object(forKey: "preferVerticalTabs") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "preferVerticalTabs") }
@@ -45,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil); return
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "person.crop.square.filled.and.at.rectangle", accessibilityDescription: "Chrome Spaces")
+        statusItem.showAccessibilityStatus(trusted: trusted)
         let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu
         panel = OverlayPanel(model: model)
         model.select = { [weak self] in self?.select($0) }
@@ -58,22 +77,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerShortcuts()
         tracker = WindowTracker(access: access)
         tracker.changed = { [weak self] in self?.updateOverlay() }
+        railTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            self?.trackFold()
+        }
         watchProfiles()
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            // Grants can change while Chrome is already open, without an AX event.
+            let current = AXIsProcessTrusted()
+            if current != self.trusted {
+                self.trusted = current
+                self.statusItem.showAccessibilityStatus(trusted: current)
+                self.tracker.connect()
+                if current { self.refreshProfiles() }
+                else { self.updateOverlay() }
+                return
+            }
+            guard current, self.usingMenu, !self.model.busy else { return }
+            let profiles = self.access.menuProfiles()
+            if profiles != self.model.profiles { self.applyProfiles(profiles) }
+        }
         diagnosticToken = DistributedNotificationCenter.default().addObserver(forName: .init("dev.chromespaces.status.request"), object: nil, queue: .main) { [weak self] note in
             guard let self, let nonce = note.userInfo?["nonce"] as? String else { return }
+            let trusted = AXIsProcessTrusted()
+            let readable = self.access.menuBarReadable
             DistributedNotificationCenter.default().postNotificationName(.init("dev.chromespaces.status.response"), object: nonce, userInfo: [
-                "trusted": AXIsProcessTrusted(), "overlayVisible": self.panel.isVisible,
+                "trusted": trusted, "overlayVisible": self.panel.isVisible,
+                "chromeMenuBar": readable.map { $0 ? "readable" : "unavailable" } ?? "unchecked",
                 "frame": NSStringFromRect(self.panel.frame), "activeProfile": self.model.active ?? "unknown",
                 "profileCount": self.model.profiles.count, "chromeForeground": self.tracker.isChromeFront,
-                "message": self.message ?? "", "shortcutCount": self.shortcutMap.count,
+                "message": self.statusMessage(trusted: trusted, menuBarReadable: readable) ?? "", "shortcutCount": self.shortcutMap.count,
                 "preserveWindowFrame": true, "focusedWindowFrame": self.access.focusedWindow.flatMap { AX.rect($0) }.map { NSStringFromRect($0) } ?? "",
                 "preferVerticalTabs": self.preferVerticalTabs, "singleWindowMode": self.singleWindowEnabled, "parkedWindowCount": self.singleWindow.parkedCount,
                 "visibleChromeWindows": self.access.windows.filter { self.access.isStandardWindow($0) && !self.access.isMinimized($0) }.count
             ], deliverImmediately: true)
         }
         updateOverlay()
-        if !AXIsProcessTrusted() { message = SwitchError.permission.localizedDescription }
     }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let id = urls.compactMap({ ProfileLink.profileID(from: $0) }).last,
               let profile = model.profiles.first(where: { $0.id == id }) else { return }
@@ -88,14 +129,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func refreshProfiles() {
         do {
             let profiles = try ProfileDiscovery().discover()
-            model.images = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in
-                guard let url = p.avatarURL, let image = NSImage(contentsOf: url) else { return nil }
-                image.size = NSSize(width: 32, height: 32)
-                return (p.id, image)
-            })
-            model.profiles = profiles
-            lastReload = Date(); message = nil
+            usingMenu = false
+            message = nil
+            applyProfiles(profiles)
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            usingMenu = true
+            message = nil
+            applyProfiles(access.menuProfiles())
         } catch { message = error.localizedDescription }
+    }
+    private func applyProfiles(_ profiles: [ChromeProfile]) {
+        let icons = usingMenu ? MenuProfiles.icons() : [:]
+        model.images = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in
+            guard let url = p.avatarURL ?? icons[p.name], let image = NSImage(contentsOf: url) else { return nil }
+            image.size = NSSize(width: 32, height: 32)
+            return (p.id, image)
+        })
+        model.profiles = profiles
         if tracker != nil { registerShortcuts(); updateOverlay() }
     }
     private func watchProfiles() {
@@ -113,39 +163,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         source.resume(); watcher = source
     }
     private func updateOverlay() {
-        guard tracker.isChromeFront, AXIsProcessTrusted() else { panel.orderOut(nil); return }
+        guard enabled, AXIsProcessTrusted(), !model.profiles.isEmpty else {
+            trackedWindow = nil
+            panel.orderOut(nil)
+            return
+        }
+        let foreground = tracker.isChromeFront
         tracker.refreshWindowObservers()
-        guard let window = access.focusedWindow, AX.value(window, kAXMinimizedAttribute) as? Bool != true,
+        let focused = access.focusedWindow
+        let windowCandidate = focused.flatMap { access.isStandardWindow($0) ? $0 : nil }
+            ?? access.windows.first { access.isStandardWindow($0) && !access.isMinimized($0) }
+        guard let window = windowCandidate, AX.value(window, kAXMinimizedAttribute) as? Bool != true,
               let rect = AX.rect(window), rect.width > 100, rect.height > 100 else {
-            model.active = nil; panel.orderOut(nil); return
+            trackedWindow = nil; model.active = nil; panel.orderOut(nil); return
         }
         let active = access.activeProfile(model.profiles)
-        if !model.busy && active != nil && access.isStandardWindow(window) {
+        let manageWindow = foreground && focused.map { CFEqual($0, window) } == true
+        if manageWindow && !model.busy && active != nil {
             if let destination = placement.destination(for: window, currentFrame: rect, fullscreen: access.isFullscreen(window)) {
                 if !access.setFrame(destination, window: window) { message = "Chrome could not preserve the window position." }
                 tracker.schedule()
             }
         }
         if model.active != active { model.active = active }
-        if preferVerticalTabs && !model.busy && active != nil && Date().timeIntervalSince(lastVerticalAttempt) > 2 {
-            lastVerticalAttempt = Date()
-            if access.tabOrientation() == .horizontal {
+        let sidebar = tracker.sidebarRect(window: window, windowRect: rect)
+        if manageWindow && preferVerticalTabs && !model.busy && active != nil {
+            if let previous = verticalAttemptWindow, !CFEqual(previous, window) {
+                verticalAttemptWindow = nil
+            }
+            if sidebar == nil, verticalAttemptWindow == nil, access.tabOrientation() == .horizontal {
+                verticalAttemptWindow = window
                 do { try access.preferVerticalTabs(); tracker.schedule() }
                 catch { message = "Could not enable vertical tabs. Choose View → Show Tabs Vertically in Chrome." }
             }
         }
-        if singleWindowEnabled && !model.busy && active != nil {
+        if manageWindow && singleWindowEnabled && !model.busy && active != nil {
             let failures = singleWindow.focusOnly(window)
             if failures > 0 { message = "Some Chrome windows could not be minimized (for example, fullscreen windows)." }
         }
-        guard enabled, !model.profiles.isEmpty, let sidebar = tracker.sidebarRect(window: window, windowRect: rect),
-              let primary = NSScreen.screens.first else { panel.orderOut(nil); return }
-        let cocoa = OverlayGeometry.cocoaRect(axRect: sidebar, primaryScreenHeight: primary.frame.height)
-        let frame = OverlayGeometry.frame(window: cocoa, sidebarWidth: sidebar.width, profileCount: model.profiles.count, bottomInset: bottomInset)
+        guard let sidebar,
+              let primary = NSScreen.screens.first else { trackedWindow = nil; panel.orderOut(nil); return }
+        if trackedWindow != rect { rail = SidebarWidth() }
+        trackedWindow = rect
+        nextVisibilityCheck = 0
+        sampleUntil = ProcessInfo.processInfo.systemUptime + 0.8
+        positionOverlay(rect, sidebar, primary)
+    }
+
+    // Hover expansion does not generate a window resize. Sample only the cached
+    // tab group during pointer transitions, without rescanning profiles or windows.
+    private func trackFold() {
+        guard let rect = trackedWindow, let primary = NSScreen.screens.first else { return }
+        let pointer = NSEvent.mouseLocation
+        let now = ProcessInfo.processInfo.systemUptime
+        if pointer != lastPointer {
+            let bounds = OverlayGeometry.cocoaRect(axRect: rect, primaryScreenHeight: primary.frame.height)
+            let edge = CGRect(x: bounds.minX, y: bounds.minY, width: rect.width * 0.65, height: bounds.height)
+            if edge.contains(pointer) || edge.contains(lastPointer) { sampleUntil = now + 0.8 }
+            lastPointer = pointer
+        }
+        let checkExposure = now >= nextVisibilityCheck && !tracker.isChromeFront
+        guard (now < sampleUntil || checkExposure), let sidebar = tracker.cachedSidebarRect,
+              OverlayGeometry.isSidebar(sidebar, rect) else { return }
+        positionOverlay(rect, sidebar, primary)
+    }
+
+    private func positionOverlay(_ rect: CGRect, _ sidebar: CGRect, _ primary: NSScreen) {
+        // The floating panel receives mouse entry instead of Chrome. Chrome then
+        // folds its rail, so retain the hit targets until the pointer leaves.
+        let hovering = panel.isVisible && model.rowWidth >= 84 &&
+            panel.frame.contains(NSEvent.mouseLocation) && rail.width >= 100
+        var column = sidebar
+        column.size.width = hovering ? rail.width : rail.observe(sidebar.width)
+        let needsBackdrop = hovering && sidebar.width < column.width
+        if model.needsBackdrop != needsBackdrop { model.needsBackdrop = needsBackdrop }
+        let frame = OverlayGeometry.frame(axWindow: rect, sidebar: column, primaryScreenHeight: primary.frame.height,
+                                          profileCount: model.profiles.count, bottomInset: bottomInset)
         guard NSScreen.screens.contains(where: { $0.frame.intersects(frame) }) else { panel.orderOut(nil); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= nextVisibilityCheck || panel.frame != frame {
+            nextVisibilityCheck = now + 0.25
+            if !tracker.isChromeFront && !isExposed(frame, window: rect, primary: primary) {
+                if panel.isVisible { panel.orderOut(nil) }
+                return
+            }
+        } else if !panel.isVisible { return }
+        panel.ignoresMouseEvents = frame.width < 84
+        if model.rowWidth != frame.width { model.rowWidth = frame.width }
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
+    // WindowServer returns front-to-back bounds. Never draw over a covering app.
+    private func isExposed(_ frame: CGRect, window: CGRect, primary: NSScreen) -> Bool {
+        let target = OverlayGeometry.cocoaRect(axRect: frame, primaryScreenHeight: primary.frame.height)
+        guard let pid = access.application?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        for info in windows {
+            guard let owner = info[kCGWindowOwnerPID as String] as? pid_t,
+                  owner != ProcessInfo.processInfo.processIdentifier,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let area = CGRect(dictionaryRepresentation: bounds), area.intersects(target),
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
+            return owner == pid && area.insetBy(dx: -2, dy: -2).contains(window)
+        }
+        return false
+    }
+
     private func select(_ profile: ChromeProfile) {
         guard !model.busy else { return }
         do {
@@ -178,10 +302,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let heading = NSMenuItem(title: "Chrome Spaces", action: nil, keyEquivalent: ""); heading.isEnabled = false; menu.addItem(heading)
-        if let message {
-            let item = NSMenuItem(title: message, action: nil, keyEquivalent: ""); item.isEnabled = false; menu.addItem(item)
+        let trusted = AXIsProcessTrusted()
+        if let statusMessage = statusMessage(trusted: trusted, menuBarReadable: access.menuBarReadable) {
+            let item = NSMenuItem(title: statusMessage, action: nil, keyEquivalent: ""); item.isEnabled = false; menu.addItem(item)
         }
-        if !AXIsProcessTrusted() { add("Enable Accessibility…", action: #selector(enableAccessibility), to: menu) }
+        if !trusted { add("Allow Chrome Control…", action: #selector(enableAccessibility), to: menu) }
         menu.addItem(.separator())
         for profile in model.profiles {
             let item = add(profile.menuName, action: #selector(selectMenu(_:)), to: menu)
@@ -217,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Set ⌃⌥1–9 Defaults", action: #selector(defaultShortcuts), to: shortcutMenu)
         shortcuts.submenu = shortcutMenu; menu.addItem(shortcuts)
         add("Refresh Profiles", action: #selector(refreshProfiles), to: menu)
-        add("Accessibility Settings…", action: #selector(enableAccessibility), to: menu)
+        add("\(ChromePermission.pane()) Settings…", action: #selector(openPermissionSettings), to: menu)
         menu.addItem(.separator())
         let quit = add("Quit Chrome Spaces", action: #selector(quit), to: menu); quit.keyEquivalent = "q"
     }
@@ -227,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectMenu(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? String, let profile = model.profiles.first(where: { $0.id == id }) { select(profile) }
     }
-    @objc private func toggleVerticalTabs() { preferVerticalTabs.toggle(); lastVerticalAttempt = .distantPast; updateOverlay() }
+    @objc private func toggleVerticalTabs() { preferVerticalTabs.toggle(); verticalAttemptWindow = nil; updateOverlay() }
     @objc private func toggleSingleWindow() {
         singleWindowEnabled.toggle()
         if !singleWindowEnabled {
@@ -239,6 +364,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setInset(_ sender: NSMenuItem) { bottomInset = Double(sender.tag); updateOverlay() }
     @objc private func enableAccessibility() {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        openPermissionSettings()
+    }
+    @objc private func openPermissionSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
     @objc private func quit() { NSApp.terminate(nil) }

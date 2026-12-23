@@ -6,6 +6,8 @@ final class SpacesModel: ObservableObject {
     @Published var profiles: [ChromeProfile] = []
     @Published var active: String?
     @Published var busy = false
+    @Published var needsBackdrop = false
+    @Published var rowWidth: CGFloat = 44
     var images: [String: NSImage] = [:]
     var select: ((ChromeProfile) -> Void)?
 }
@@ -13,40 +15,84 @@ final class SpacesModel: ObservableObject {
 struct ProfileRow: View {
     @ObservedObject var model: SpacesModel
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(model.profiles) { profile in
-                        Button { ProfileTooltip.shared.hide(); model.select?(profile) } label: {
-                            ZStack {
-                                if let image = model.images[profile.id] {
-                                    Image(nsImage: image).resizable().scaledToFill()
-                                } else {
-                                    Circle().fill(color(profile.id).gradient)
-                                    Text(String(profile.name.prefix(2)).uppercased()).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                                }
-                            }
-                            .frame(width: 28, height: 28).clipShape(Circle())
-                            .padding(3)
-                            .overlay(Circle().stroke(model.active == profile.id ? Color.accentColor : .clear, lineWidth: 2))
-                            .frame(width: 36, height: 40)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(model.busy)
+        Group {
+            if model.rowWidth < 84 {
+                if let profile = model.profiles.first(where: { $0.id == model.active }) {
+                    avatar(profile)
                         .background(ProfileHoverTarget(name: profile.menuName))
-                        .accessibilityLabel("Switch to \(profile.menuName)")
-                        .accessibilityValue(model.active == profile.id ? "Active profile" : "")
-                        .id(profile.id)
-                    }
-                }.padding(.horizontal, 6)
+                        .accessibilityLabel(profile.menuName)
+                        .accessibilityValue("Active profile")
+                } else {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Current profile unavailable")
+                }
+            } else {
+                profileList
             }
-            .onAppear { if let id = model.active { proxy.scrollTo(id, anchor: .center) } }
-            .onChange(of: model.active) { id in if let id { proxy.scrollTo(id, anchor: .center) } }
         }
+        .frame(maxWidth: .infinity)
         .frame(height: 48)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.15), lineWidth: 0.5))
+        .background {
+            if model.needsBackdrop && model.rowWidth >= 84 {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                    }
+            }
+        }
     }
+
+    @ViewBuilder private var profileList: some View {
+        let layout = ProfileRowLayout(width: model.rowWidth, count: model.profiles.count)
+        let row = HStack(spacing: 0) {
+            ForEach(model.profiles) { profile in
+                Button { ProfileTooltip.shared.hide(); model.select?(profile) } label: {
+                    avatar(profile)
+                        .scaleEffect(min(1, layout.cellWidth / 36))
+                        .frame(width: layout.cellWidth, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(model.busy)
+                .background(ProfileHoverTarget(name: profile.menuName))
+                .accessibilityLabel("Switch to \(profile.menuName)")
+                .accessibilityValue(model.active == profile.id ? "Active profile" : "")
+                .id(profile.id)
+            }
+        }
+        if layout.scrolls {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) { row }
+                    .onAppear { if let id = model.active { proxy.scrollTo(id, anchor: .center) } }
+                    .onChange(of: model.active) { id in
+                        if let id { proxy.scrollTo(id, anchor: .center) }
+                    }
+            }
+            .frame(height: 40)
+        } else {
+            row
+        }
+    }
+
+    private func avatar(_ profile: ChromeProfile) -> some View {
+        ZStack {
+            if let image = model.images[profile.id] {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Circle().fill(color(profile.id).gradient)
+                Text(String(profile.name.prefix(2)).uppercased())
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: 28, height: 28).clipShape(Circle())
+        .padding(3)
+        .overlay(Circle().stroke(model.active == profile.id ? Color.accentColor : .clear, lineWidth: 2))
+        .frame(width: 36, height: 40)
+    }
+
     private func color(_ id: String) -> Color {
         let hash = id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff }
         return Color(hue: Double(hash % 360) / 360, saturation: 0.5, brightness: 0.65)
@@ -71,9 +117,11 @@ final class OverlayPanel: NSPanel {
         isFloatingPanel = true; level = .floating; hidesOnDeactivate = false
         acceptsMouseMovedEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        isOpaque = false; backgroundColor = .clear; hasShadow = true
+        isOpaque = false; backgroundColor = .clear; hasShadow = false
         isMovable = false; animationBehavior = .none
-        contentView = NSHostingView(rootView: ProfileRow(model: model))
+        let host = NSHostingView(rootView: ProfileRow(model: model))
+        host.sizingOptions = []
+        contentView = host
     }
 }
 
@@ -151,5 +199,17 @@ private final class ProfileTooltip {
         if let owner, owner != self.owner { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil); self.owner = nil
+    }
+}
+
+extension NSStatusItem {
+    func showAccessibilityStatus(trusted: Bool) {
+        length = trusted ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        button?.title = trusted ? "" : "Chrome Spaces"
+        button?.imagePosition = trusted ? .imageOnly : .imageLeading
+        let symbol = trusted ? "person.crop.square.filled.and.at.rectangle" : "exclamationmark.triangle"
+        button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Chrome Spaces")
+            ?? NSImage(systemSymbolName: "person.circle", accessibilityDescription: "Chrome Spaces")
+        button?.toolTip = trusted ? "Chrome Spaces" : SwitchError.permission.localizedDescription
     }
 }
