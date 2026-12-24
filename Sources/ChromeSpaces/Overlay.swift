@@ -78,7 +78,7 @@ final class SpacesModel: ObservableObject {
     }
 
     var displayedProfiles: [ChromeProfile] {
-        guard flyout, let current = profiles.first(where: { $0.id == active }) else { return profiles }
+        guard let current = profiles.first(where: { $0.id == active }) else { return profiles }
         return [current] + profiles.filter { $0.id != current.id }
     }
     @Published var rowWidth: CGFloat = 44
@@ -163,27 +163,18 @@ struct ProfileRow: View {
 
     @ViewBuilder private var profileList: some View {
         let layout = ProfileRowLayout(width: model.rowWidth, count: model.profiles.count)
-        let row = HStack(spacing: 0) {
-            ForEach(Array(model.displayedProfiles.enumerated()), id: \.element.id) { index, profile in
-                Button { ProfileTooltip.shared.hide(); model.select?(profile) } label: {
-                    movingAvatar(profile, index: index, layout: layout)
-                        .frame(width: layout.cellWidth, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(ProfileButtonStyle()).disabled(model.busy)
-                .allowsHitTesting(!model.flyout || model.motion.reveal(index) > 0.45)
-                .onHover { inside in
-                    if inside { hovered = profile.id }
-                    else if hovered == profile.id { hovered = nil }
-                }
-                .background(ProfileHoverTarget(name: profile.menuName))
-                .accessibilityLabel("Switch to \(profile.menuName)")
-                .accessibilityValue(model.active == profile.id ? "Active profile" : "")
-                .id(profile.id)
+        let profiles = model.displayedProfiles
+        let pinned = layout.scrolls && model.active != nil && profiles.first?.id == model.active ? 1 : 0
+        HStack(spacing: 0) {
+            if pinned == 1, let first = profiles.first {
+                profileButton(first, index: 0, layout: layout)
             }
-        }
-        if layout.scrolls {
-            ScrollViewReader { proxy in
+            let row = HStack(spacing: 0) {
+                ForEach(Array(profiles.enumerated().dropFirst(pinned)), id: \.element.id) { index, profile in
+                    profileButton(profile, index: index, layout: layout)
+                }
+            }
+            if layout.scrolls {
                 Group {
                     if #available(macOS 14, *) {
                         ScrollView(.horizontal, showsIndicators: false) { row.scrollTargetLayout() }
@@ -192,22 +183,30 @@ struct ProfileRow: View {
                         ScrollView(.horizontal, showsIndicators: false) { row }
                     }
                 }
-                .onAppear { revealActive(proxy, layout) }
-                .onChange(of: model.active) { _ in revealActive(proxy, layout) }
-                .onChange(of: model.rowWidth) { _ in revealActive(proxy, layout) }
+                .frame(width: layout.cellWidth * CGFloat(layout.visibleCount - pinned), height: 40)
+                .id(layout.visibleCount)
+            } else {
+                row
             }
-            .frame(width: layout.cellWidth * CGFloat(layout.visibleCount), height: 40)
-            .id(layout.visibleCount)
-        } else {
-            row
         }
     }
 
-    private func revealActive(_ proxy: ScrollViewProxy, _ layout: ProfileRowLayout) {
-        let profiles = model.displayedProfiles
-        guard let i = profiles.firstIndex(where: { $0.id == model.active }) else { return }
-        let start = min(max(0, i - layout.visibleCount / 2), model.profiles.count - layout.visibleCount)
-        proxy.scrollTo(profiles[start].id, anchor: .leading)
+    private func profileButton(_ profile: ChromeProfile, index: Int, layout: ProfileRowLayout) -> some View {
+        Button { ProfileTooltip.shared.hide(); model.select?(profile) } label: {
+            movingAvatar(profile, index: index, layout: layout)
+                .frame(width: layout.cellWidth, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ProfileButtonStyle()).disabled(model.busy)
+        .allowsHitTesting(!model.flyout || model.motion.reveal(index) > 0.45)
+        .onHover { inside in
+            if inside { hovered = profile.id }
+            else if hovered == profile.id { hovered = nil }
+        }
+        .background(ProfileHoverTarget(name: profile.menuName))
+        .accessibilityLabel("Switch to \(profile.menuName)")
+        .accessibilityValue(model.active == profile.id ? "Active profile" : "")
+        .id(profile.id)
     }
 
     private func avatar(_ profile: ChromeProfile) -> some View {

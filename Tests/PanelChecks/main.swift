@@ -60,10 +60,9 @@ for (name, appearance, width, backdrop) in [
     host.cacheDisplay(in: host.bounds, to: bitmap)
     let sample = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 12)!.usingColorSpace(.sRGB)!
     if width >= 84 {
-        // The selection dash is centered under the active avatar, including after auto-scroll.
+        // The selection dash is centered under the active avatar, in the pinned leftmost cell.
         let layout = ProfileRowLayout(width: CGFloat(width), count: model.profiles.count)
-        let first = max(0, 2 - layout.visibleCount / 2)
-        let center = CGFloat(width) / 2 + (CGFloat(2 - first) - CGFloat(layout.visibleCount - 1) / 2) * layout.cellWidth
+        let center = CGFloat(width) / 2 + (-CGFloat(layout.visibleCount - 1) / 2) * layout.cellWidth
         let x = Int(center * CGFloat(bitmap.pixelsWide) / CGFloat(width))
         let marker = (41...43).contains { point in
             let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh * point / 48)!.usingColorSpace(.sRGB)!
@@ -125,8 +124,11 @@ for i in model.profiles.indices {
 panel.orderOut(nil)
 precondition(selections == expected.map(\.id))
 model.flyout = false
-precondition(model.displayedProfiles == model.profiles)
-print("PASS: mini avatars, active-first flyout clicks and original order on exit")
+precondition(model.displayedProfiles == expected)
+model.active = model.profiles.last!.id
+precondition(model.displayedProfiles == [model.profiles.last!] + model.profiles.dropLast())
+model.active = model.profiles[2].id
+print("PASS: mini avatars, active-first buttons and stable order across switches")
 
 // Sample real rendered frames without relying on wall-clock scheduling.
 for size: CGFloat in [18, 32] {

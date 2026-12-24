@@ -180,18 +180,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let foreground = tracker.isChromeFront
         tracker.refreshWindowObservers()
         let focused = access.focusedWindow
-        let windowCandidate = focused.flatMap { access.isBrowserWindow($0) ? $0 : nil }
-            ?? access.windows.first { !access.isMinimized($0) && access.isBrowserWindow($0) }
-        guard let window = windowCandidate, AX.value(window, kAXMinimizedAttribute) as? Bool != true,
+        // Never float another profile's overlay over an unrecognized focused window.
+        guard let window = focused, access.isBrowserWindow(window), AX.value(window, kAXMinimizedAttribute) as? Bool != true,
               let rect = AX.rect(window), rect.width > 100, rect.height > 100 else {
             trackedWindow = nil; model.active = nil; panel.orderOut(nil); return
         }
         let active = access.activeProfile(model.profiles)
-        let manageWindow = foreground && focused.map { CFEqual($0, window) } == true
+        let manageWindow = foreground
         if manageWindow && !model.busy && active != nil {
             if let destination = placement.destination(for: window, currentFrame: rect, fullscreen: access.isFullscreen(window)) {
                 if !access.setFrame(destination, window: window) { message = "Chrome could not preserve the window position." }
-                tracker.schedule()
+                if destination != rect {
+                    trackedWindow = nil
+                    panel.orderOut(nil)
+                    tracker.schedule()
+                    return
+                }
             }
         }
         if model.active != active {

@@ -12,8 +12,12 @@ final class WindowTracker {
     private var fallback: Timer?
     private var sidebar: AXUIElement?
     private var footer: AXUIElement?
-    var cachedFooterRect: CGRect? { footer.flatMap(AX.rect) }
-    var cachedSidebarRect: CGRect? { sidebar.flatMap(AX.rect) }
+    private var childOffset = CGPoint.zero
+    private func adjustedRect(_ element: AXUIElement) -> CGRect? {
+        AX.rect(element)?.offsetBy(dx: childOffset.x, dy: childOffset.y)
+    }
+    var cachedFooterRect: CGRect? { footer.flatMap(adjustedRect) }
+    var cachedSidebarRect: CGRect? { sidebar.flatMap(adjustedRect) }
     private var lastWindow: AXUIElement?
 
     init(access: ChromeAccess) {
@@ -77,7 +81,9 @@ final class WindowTracker {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.025, execute: work)
     }
     func sidebarRect(window: AXUIElement, windowRect: CGRect) -> CGRect? {
-        if let lastWindow, CFEqual(lastWindow, window), let sidebar, let rect = AX.rect(sidebar), OverlayGeometry.isSidebar(rect, windowRect) { return rect }
+        let root = access.chromeBounds(in: window, windowRect: windowRect)
+        childOffset = CGPoint(x: windowRect.minX - root.minX, y: windowRect.minY - root.minY)
+        if let lastWindow, CFEqual(lastWindow, window), let sidebar, let rect = adjustedRect(sidebar), OverlayGeometry.isSidebar(rect, windowRect) { return rect }
         sidebar = nil; footer = nil; lastWindow = window
         // Search browser chrome only, never web content or tab children. Hard bound protects large trees.
         var queue: [(AXUIElement, Int)] = [(window, 0)]; var index = 0
@@ -85,7 +91,7 @@ final class WindowTracker {
             let (element, depth) = queue[index]; index += 1
             let role = AX.string(element, kAXRoleAttribute)
             if role == "AXWebArea" || role == kAXScrollAreaRole { continue }
-            if role == kAXTabGroupRole, let rect = AX.rect(element), OverlayGeometry.isSidebar(rect, windowRect) {
+            if role == kAXTabGroupRole, let rect = adjustedRect(element), OverlayGeometry.isSidebar(rect, windowRect) {
                 sidebar = element
                 // Chrome puts the New Tab row immediately after AXTabGroup.
                 // The row fills all remaining space. Only its button is occupied.

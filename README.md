@@ -82,7 +82,7 @@ A stable Developer ID signature is recommended for distribution. Keep one instal
 
 ## Controls
 
-- Click a profile icon to switch. If the icons don’t fit in one row, scroll horizontally to reach the rest.
+- Click a profile icon to switch. The active profile stays pinned on the left. Scroll horizontally to reach the rest.
 - A narrow sidebar shows just the active profile. Hover over its avatar to open the row to the right, with your current profile first.
 - **Show Only Active Profile** minimizes other regular Chrome windows, including additional windows of the same profile. Disabling it or quitting normally restores windows the mode minimized. Manually minimized windows are left alone. Native fullscreen windows are not forced out of fullscreen.
 - **Prefer Vertical Tabs** is on by default. It uses Chrome's native menu command; disabling it stops enforcement but does not revert settings already applied.

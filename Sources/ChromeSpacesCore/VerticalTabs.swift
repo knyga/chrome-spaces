@@ -25,8 +25,18 @@ extension ChromeAccess {
         isStandardWindow(window) && tabOrientation(in: window) != .unknown
     }
 
+    // After a display change Chrome can report all child frames relative
+    // to the previous screen origin. Use the full-size root as their reference.
+    public func chromeBounds(in window: AXUIElement, windowRect: CGRect) -> CGRect {
+        for child in AX.children(window) where AX.string(child, kAXRoleAttribute) == kAXGroupRole {
+            if let root = AX.rect(child), root.size == windowRect.size { return root }
+        }
+        return windowRect
+    }
+
     private func tabOrientation(in window: AXUIElement) -> TabOrientation {
-        guard let bounds = AX.rect(window) else { return .unknown }
+        guard let rect = AX.rect(window) else { return .unknown }
+        let bounds = chromeBounds(in: window, windowRect: rect)
         var queue: [(AXUIElement, Int)] = [(window, 0)]; var index = 0
         var result = TabOrientation.unknown
         while index < queue.count && index < 150 {
