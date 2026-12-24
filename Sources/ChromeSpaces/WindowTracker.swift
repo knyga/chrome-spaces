@@ -11,6 +11,8 @@ final class WindowTracker {
     private var tokens: [NSObjectProtocol] = []
     private var fallback: Timer?
     private var sidebar: AXUIElement?
+    private var footer: AXUIElement?
+    var cachedFooterRect: CGRect? { footer.flatMap(AX.rect) }
     var cachedSidebarRect: CGRect? { sidebar.flatMap(AX.rect) }
     private var lastWindow: AXUIElement?
 
@@ -76,7 +78,7 @@ final class WindowTracker {
     }
     func sidebarRect(window: AXUIElement, windowRect: CGRect) -> CGRect? {
         if let lastWindow, CFEqual(lastWindow, window), let sidebar, let rect = AX.rect(sidebar), OverlayGeometry.isSidebar(rect, windowRect) { return rect }
-        sidebar = nil; lastWindow = window
+        sidebar = nil; footer = nil; lastWindow = window
         // Search browser chrome only, never web content or tab children. Hard bound protects large trees.
         var queue: [(AXUIElement, Int)] = [(window, 0)]; var index = 0
         while index < queue.count && index < 100 {
@@ -85,6 +87,16 @@ final class WindowTracker {
             if role == "AXWebArea" || role == kAXScrollAreaRole { continue }
             if role == kAXTabGroupRole, let rect = AX.rect(element), OverlayGeometry.isSidebar(rect, windowRect) {
                 sidebar = element
+                // Chrome puts the New Tab row immediately after AXTabGroup.
+                // The row fills all remaining space. Only its button is occupied.
+                if let parent = AX.element(element, kAXParentAttribute) {
+                    let siblings = AX.children(parent)
+                    if let i = siblings.firstIndex(where: { CFEqual($0, element) }), i + 1 < siblings.count {
+                        let row = siblings[i + 1]
+                        footer = AX.string(row, kAXRoleAttribute) == kAXButtonRole ? row :
+                            AX.children(row).first { AX.string($0, kAXRoleAttribute) == kAXButtonRole }
+                    }
+                }
                 return rect
             }
             if depth < 7 { queue.append(contentsOf: AX.children(element).map { ($0, depth + 1) }) }
@@ -93,7 +105,7 @@ final class WindowTracker {
     }
     private func disconnect() {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
-        observer = nil; pid = nil; watched = []; sidebar = nil; lastWindow = nil
+        observer = nil; pid = nil; watched = []; sidebar = nil; footer = nil; lastWindow = nil
     }
     deinit {
         disconnect(); fallback?.invalidate(); pending?.cancel()

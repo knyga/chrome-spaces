@@ -37,31 +37,31 @@ if args.contains("--runtime-status") {
                 try settle { access.activeProfile(profiles) == id && access.focusedWindow.map { !access.isMinimized($0) } == true }
             }
             for id in ids { try activate(id) }
-            try settle { access.windows.filter { access.isStandardWindow($0) && !access.isMinimized($0) }.count >= 2 }
+            try settle { access.windows.filter { !access.isMinimized($0) && access.isBrowserWindow($0) }.count >= 2 }
             let mode = SingleWindowMode(backend: access)
             defer { mode.restore(); if let original { try? activate(original) } }
             for _ in 0..<3 {
                 for id in ids {
                     try activate(id)
                     guard let window = access.focusedWindow, mode.focusOnly(window) == 0 else { throw SwitchError.unavailable }
-                    try settle { access.windows.filter { access.isStandardWindow($0) && !access.isMinimized($0) }.count == 1 }
+                    try settle { access.windows.filter { !access.isMinimized($0) && access.isBrowserWindow($0) }.count == 1 }
                     print("PASS: \(id), one visible window, \(mode.parkedCount) retained minimized window(s)")
                 }
             }
             guard mode.restore() == 0 else { throw SwitchError.unavailable }
-            try settle { access.windows.filter { access.isStandardWindow($0) && !access.isMinimized($0) }.count >= 2 }
+            try settle { access.windows.filter { !access.isMinimized($0) && access.isBrowserWindow($0) }.count >= 2 }
             print("PASS: disabling mode restored the minimized windows")
         }
         if let index = args.firstIndex(of: "--switch"), index + 1 < args.count {
             guard let p = profiles.first(where: { $0.id == args[index + 1] }) else { throw SwitchError.unavailable }
-            if args.contains("--preserve-frame"), let window = access.focusedWindow, let rect = AX.rect(window) {
+            if args.contains("--preserve-frame"), let window = access.focusedWindow, access.isBrowserWindow(window), let rect = AX.rect(window) {
                 placement.record(window, frame: rect, fullscreen: access.isFullscreen(window))
             }
             if access.application == nil { try access.launch(p) } else { try access.switchProfile(p, profiles: profiles) }
             let deadline = Date().addingTimeInterval(8)
             while access.activeProfile(profiles) != p.id && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             guard access.activeProfile(profiles) == p.id else { throw SwitchError.timeout }
-            if args.contains("--preserve-frame"), let window = access.focusedWindow, let rect = AX.rect(window),
+            if args.contains("--preserve-frame"), let window = access.focusedWindow, access.isBrowserWindow(window), let rect = AX.rect(window),
                let destination = placement.destination(for: window, currentFrame: rect, fullscreen: access.isFullscreen(window)) {
                 guard access.setFrame(destination, window: window) else { throw SwitchError.unavailable }
                 let deadline = Date().addingTimeInterval(3)
@@ -82,12 +82,12 @@ if args.contains("--runtime-status") {
             guard mode.focusOnly(window) == 0 else { throw SwitchError.unavailable }
             // AX accepts minimization before the Dock animation/state transition finishes.
             let settled = Date().addingTimeInterval(3)
-            while access.windows.filter({ access.isStandardWindow($0) && !access.isMinimized($0) }).count != 1 && Date() < settled {
+            while access.windows.filter({ !access.isMinimized($0) && access.isBrowserWindow($0) }).count != 1 && Date() < settled {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             }
-            guard access.windows.filter({ access.isStandardWindow($0) && !access.isMinimized($0) }).count == 1 else { throw SwitchError.timeout }
+            guard access.windows.filter({ !access.isMinimized($0) && access.isBrowserWindow($0) }).count == 1 else { throw SwitchError.timeout }
         }
-        print("Visible windows: \(access.windows.filter { access.isStandardWindow($0) && !access.isMinimized($0) }.count)")
+        print("Visible windows: \(access.windows.filter { !access.isMinimized($0) && access.isBrowserWindow($0) }.count)")
         print("Accessibility: \(AXIsProcessTrusted())")
         print("Profiles: \(profiles.count); menu items: \(access.profileItems(profiles).count); windows: \(access.windows.count)")
         print("Active: \(access.activeProfile(profiles) ?? "unknown")")

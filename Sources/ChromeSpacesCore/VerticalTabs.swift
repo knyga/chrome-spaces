@@ -15,14 +15,27 @@ public enum TabOrientation: String {
 extension ChromeAccess {
     /// Inspect browser chrome only. Do not infer state from a menu checkmark that may be stale until opened.
     public func tabOrientation() -> TabOrientation {
-        guard let window = focusedWindow, let bounds = AX.rect(window) else { return .unknown }
+        guard let window = focusedWindow else { return .unknown }
+        return tabOrientation(in: window)
+    }
+
+    // Document PiP also reports AXStandardWindow. Only a native tab strip
+    // identifies a browser eligible to donate or receive a frame.
+    public func isBrowserWindow(_ window: AXUIElement) -> Bool {
+        isStandardWindow(window) && tabOrientation(in: window) != .unknown
+    }
+
+    private func tabOrientation(in window: AXUIElement) -> TabOrientation {
+        guard let bounds = AX.rect(window) else { return .unknown }
         var queue: [(AXUIElement, Int)] = [(window, 0)]; var index = 0
         var result = TabOrientation.unknown
         while index < queue.count && index < 150 {
             let (element, depth) = queue[index]; index += 1
             let role = AX.string(element, kAXRoleAttribute)
-            if role == "AXWebArea" || role == kAXScrollAreaRole { continue }
-            if role == kAXTabGroupRole, let rect = AX.rect(element) {
+            // Never descend into page content, toolbar controls or individual tabs.
+            guard role == kAXWindowRole || role == kAXGroupRole || role == kAXTabGroupRole else { continue }
+            if role == kAXTabGroupRole {
+                guard let rect = AX.rect(element) else { continue }
                 switch TabOrientation.classify(group: rect, window: bounds) {
                 case .vertical: return .vertical
                 case .horizontal: result = .horizontal

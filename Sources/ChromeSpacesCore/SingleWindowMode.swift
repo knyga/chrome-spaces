@@ -6,6 +6,7 @@ public protocol WindowManaging: AnyObject {
     var windows: [Window] { get }
     func sameWindow(_ lhs: Window, _ rhs: Window) -> Bool
     func isStandardWindow(_ window: Window) -> Bool
+    func isBrowserWindow(_ window: Window) -> Bool
     func isMinimized(_ window: Window) -> Bool
     func isFullscreen(_ window: Window) -> Bool
     func setMinimized(_ minimized: Bool, window: Window) -> Bool
@@ -24,11 +25,11 @@ public final class SingleWindowMode<Backend: WindowManaging> {
         // Chrome may omit minimized windows from AXWindows. Test the retained element,
         // not membership in the currently visible window list.
         parked.removeAll { !backend.isStandardWindow($0) }
-        guard windows.contains(where: { backend.sameWindow($0, target) }), backend.isStandardWindow(target) else { return 0 }
+        guard windows.contains(where: { backend.sameWindow($0, target) }), backend.isBrowserWindow(target) else { return 0 }
         if backend.isMinimized(target) && !backend.setMinimized(false, window: target) { return 1 }
         parked.removeAll { backend.sameWindow($0, target) }
         var failures = 0
-        for window in windows where !backend.sameWindow(window, target) && backend.isStandardWindow(window) && !backend.isMinimized(window) {
+        for window in windows where !backend.sameWindow(window, target) && !backend.isMinimized(window) && backend.isBrowserWindow(window) {
             // macOS does not allow minimization in native fullscreen. Never exit fullscreen on the user's behalf.
             if backend.isFullscreen(window) { failures += 1; continue }
             if backend.setMinimized(true, window: window) {

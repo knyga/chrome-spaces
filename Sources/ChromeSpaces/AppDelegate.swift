@@ -39,6 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var recorder: Any?
     private var recordingAlert: NSAlert?
     private var diagnosticToken: NSObjectProtocol?
+    private var profileThemes: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: "profileThemes") as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "profileThemes") }
+    }
+    private var currentTheme: OverlayTheme {
+        guard let id = model.active, let raw = profileThemes[id] else { return .system }
+        return OverlayTheme(rawValue: raw) ?? .system
+    }
     private var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "overlayEnabled") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "overlayEnabled") }
@@ -104,12 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DistributedNotificationCenter.default().postNotificationName(.init("dev.chromespaces.status.response"), object: nonce, userInfo: [
                 "trusted": trusted, "overlayVisible": self.panel.isVisible,
                 "chromeMenuBar": readable.map { $0 ? "readable" : "unavailable" } ?? "unchecked",
+                "overlayAppearance": self.panel.effectiveAppearance.name.rawValue,
                 "frame": NSStringFromRect(self.panel.frame), "activeProfile": self.model.active ?? "unknown",
                 "profileCount": self.model.profiles.count, "chromeForeground": self.tracker.isChromeFront,
                 "message": self.statusMessage(trusted: trusted, menuBarReadable: readable) ?? "", "shortcutCount": self.shortcutMap.count,
                 "preserveWindowFrame": true, "focusedWindowFrame": self.access.focusedWindow.flatMap { AX.rect($0) }.map { NSStringFromRect($0) } ?? "",
                 "preferVerticalTabs": self.preferVerticalTabs, "singleWindowMode": self.singleWindowEnabled, "parkedWindowCount": self.singleWindow.parkedCount,
-                "visibleChromeWindows": self.access.windows.filter { self.access.isStandardWindow($0) && !self.access.isMinimized($0) }.count
+                "visibleChromeWindows": self.access.windows.filter { !self.access.isMinimized($0) && self.access.isBrowserWindow($0) }.count
             ], deliverImmediately: true)
         }
         updateOverlay()
@@ -142,8 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let icons = usingMenu ? MenuProfiles.icons() : [:]
         model.images = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in
             guard let url = p.avatarURL ?? icons[p.name], let image = NSImage(contentsOf: url) else { return nil }
-            image.size = NSSize(width: 32, height: 32)
-            return (p.id, image)
+            image.size = NSSize(width: 128, height: 128)
+            return (p.id, usingMenu ? ProfileIcon.sidebarAvatar(from: image) : image)
         })
         model.profiles = profiles
         if tracker != nil { registerShortcuts(); updateOverlay() }
@@ -171,8 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let foreground = tracker.isChromeFront
         tracker.refreshWindowObservers()
         let focused = access.focusedWindow
-        let windowCandidate = focused.flatMap { access.isStandardWindow($0) ? $0 : nil }
-            ?? access.windows.first { access.isStandardWindow($0) && !access.isMinimized($0) }
+        let windowCandidate = focused.flatMap { access.isBrowserWindow($0) ? $0 : nil }
+            ?? access.windows.first { !access.isMinimized($0) && access.isBrowserWindow($0) }
         guard let window = windowCandidate, AX.value(window, kAXMinimizedAttribute) as? Bool != true,
               let rect = AX.rect(window), rect.width > 100, rect.height > 100 else {
             trackedWindow = nil; model.active = nil; panel.orderOut(nil); return
@@ -185,7 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 tracker.schedule()
             }
         }
-        if model.active != active { model.active = active }
+        if model.active != active {
+            model.active = active
+            if active != nil { panel.applyTheme(currentTheme) }
+        }
         let sidebar = tracker.sidebarRect(window: window, windowRect: rect)
         if manageWindow && preferVerticalTabs && !model.busy && active != nil {
             if let previous = verticalAttemptWindow, !CFEqual(previous, window) {
@@ -203,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard let sidebar,
               let primary = NSScreen.screens.first else { trackedWindow = nil; panel.orderOut(nil); return }
-        if trackedWindow != rect { rail = SidebarWidth() }
+        if trackedWindow != rect { rail = SidebarWidth(); model.resetFlyout() }
         trackedWindow = rect
         nextVisibilityCheck = 0
         sampleUntil = ProcessInfo.processInfo.systemUptime + 0.8
@@ -219,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if pointer != lastPointer {
             let bounds = OverlayGeometry.cocoaRect(axRect: rect, primaryScreenHeight: primary.frame.height)
             let edge = CGRect(x: bounds.minX, y: bounds.minY, width: rect.width * 0.65, height: bounds.height)
-            if edge.contains(pointer) || edge.contains(lastPointer) { sampleUntil = now + 0.8 }
+            if model.flyout || edge.contains(pointer) || edge.contains(lastPointer) { sampleUntil = now + 0.8 }
             lastPointer = pointer
         }
         let checkExposure = now >= nextVisibilityCheck && !tracker.isChromeFront
@@ -231,15 +243,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func positionOverlay(_ rect: CGRect, _ sidebar: CGRect, _ primary: NSScreen) {
         // The floating panel receives mouse entry instead of Chrome. Chrome then
         // folds its rail, so retain the hit targets until the pointer leaves.
-        let hovering = panel.isVisible && model.rowWidth >= 84 &&
-            panel.frame.contains(NSEvent.mouseLocation) && rail.width >= 100
-        var column = sidebar
-        column.size.width = hovering ? rail.width : rail.observe(sidebar.width)
-        let needsBackdrop = hovering && sidebar.width < column.width
+        let pointer = NSEvent.mouseLocation
+        let hovering = panel.isVisible && panel.frame.contains(pointer)
+        let holdRow = hovering && !model.flyout && model.rowWidth >= 84 && rail.width >= 100
+        let width = holdRow ? rail.width : rail.observe(sidebar.width)
+        let anchor = OverlayGeometry.frame(axWindow: rect, sidebar: sidebar, primaryScreenHeight: primary.frame.height,
+                                           profileCount: model.profiles.count, bottomInset: bottomInset,
+                                           footer: tracker.cachedFooterRect, rowSidebarWidth: width)
+        // Keep the flyout stationary if Chrome folds behind it during mouse entry.
+        let holdFlyout = model.flyout && hovering
+        let expand = holdFlyout || (anchor.width < 84 && anchor.contains(pointer) && panel.isVisible)
+        let window = OverlayGeometry.cocoaRect(axRect: rect, primaryScreenHeight: primary.frame.height)
+        let wasOpen = model.flyout
+        if !panel.isVisible || (!hovering && anchor.width >= 84) {
+            model.resetFlyout()
+        } else {
+            model.animateFlyout(open: expand, originWidth: anchor.width,
+                                 reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { [weak self] in
+                self?.trackFold()
+            }
+        }
+        var frame = anchor
+        if model.flyout {
+            frame = wasOpen ? panel.frame : OverlayGeometry.flyout(anchor: anchor, window: window,
+                                                                    profileCount: model.profiles.count)
+        }
+        guard frame.width >= 12, NSScreen.screens.contains(where: { $0.frame.intersects(frame) }) else {
+            panel.orderOut(nil)
+            return
+        }
+        let needsBackdrop = model.flyout || frame.maxX > sidebar.maxX
         if model.needsBackdrop != needsBackdrop { model.needsBackdrop = needsBackdrop }
-        let frame = OverlayGeometry.frame(axWindow: rect, sidebar: column, primaryScreenHeight: primary.frame.height,
-                                          profileCount: model.profiles.count, bottomInset: bottomInset)
-        guard NSScreen.screens.contains(where: { $0.frame.intersects(frame) }) else { panel.orderOut(nil); return }
         let now = ProcessInfo.processInfo.systemUptime
         if now >= nextVisibilityCheck || panel.frame != frame {
             nextVisibilityCheck = now + 0.25
@@ -248,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
         } else if !panel.isVisible { return }
-        panel.ignoresMouseEvents = frame.width < 84
+        panel.ignoresMouseEvents = frame.width < 84 && frame.height == 48
         if model.rowWidth != frame.width { model.rowWidth = frame.width }
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         if !panel.isVisible { panel.orderFrontRegardless() }
@@ -273,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func select(_ profile: ChromeProfile) {
         guard !model.busy else { return }
         do {
-            if let window = access.focusedWindow, access.isStandardWindow(window), let rect = AX.rect(window) {
+            if let window = access.focusedWindow, access.isBrowserWindow(window), let rect = AX.rect(window) {
                 placement.record(window, frame: rect, fullscreen: access.isFullscreen(window))
             }
             if access.application == nil { try access.launch(profile) }
@@ -321,6 +355,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         single.toolTip = "Keep the selected Chrome window visible and minimize other regular Chrome windows. Tabs stay open."
         let vertical = add("Prefer Vertical Tabs", action: #selector(toggleVerticalTabs), to: menu)
         vertical.state = preferVerticalTabs ? .on : .off
+        let themeItem = NSMenuItem(title: "Overlay Theme for This Profile", action: nil, keyEquivalent: "")
+        let themes = NSMenu()
+        for theme in OverlayTheme.allCases {
+            let item = add(theme.rawValue, action: #selector(setTheme(_:)), to: themes)
+            item.state = currentTheme == theme ? .on : .off
+            item.representedObject = model.active
+        }
+        themeItem.submenu = themes
+        themeItem.isEnabled = model.active != nil
+        menu.addItem(themeItem)
         let inset = NSMenuItem(title: "Bottom Spacing", action: nil, keyEquivalent: "")
         let insetMenu = NSMenu()
         for value in [10, 24, 48, 72] {
@@ -361,6 +405,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateOverlay()
     }
     @objc private func toggleOverlay() { enabled.toggle(); updateOverlay() }
+    @objc private func setTheme(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let theme = OverlayTheme(rawValue: sender.title) else { return }
+        profileThemes[id] = theme == .system ? nil : theme.rawValue
+        if id == model.active { panel.applyTheme(theme) }
+    }
     @objc private func setInset(_ sender: NSMenuItem) { bottomInset = Double(sender.tag); updateOverlay() }
     @objc private func enableAccessibility() {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)

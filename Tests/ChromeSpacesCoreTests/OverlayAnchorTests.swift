@@ -37,7 +37,7 @@ func checkOverlayAnchor() {
         exit(1)
     }
     for window in [window, CGRect(x: -1200, y: -900, width: 1100, height: 1000)] {
-        for height: CGFloat in [560, 750, 940] {
+        for height: CGFloat in [560, 750] {
             let tabs = CGRect(x: window.minX + 12, y: window.minY + 60, width: 240, height: height)
             let actual = OverlayGeometry.frame(axWindow: window, sidebar: tabs, primaryScreenHeight: 1200,
                                                profileCount: 8, bottomInset: 10)
@@ -46,5 +46,36 @@ func checkOverlayAnchor() {
             assert(actual.maxX <= tabs.maxX, "Overlay extends outside the sidebar")
         }
     }
-    print("PASS: overlay stays at browser bottom as tab-list height changes, including monitors above/left")
+    // Chrome's full expanded and folded rails, including pinned tabs.
+    let crowded = CGRect(x: 748, y: 33, width: 954, height: 630)
+    for (tabs, button) in [
+        (CGRect(x: 748, y: 88, width: 240, height: 523), CGRect(x: 760, y: 619, width: 216, height: 32)),
+        (CGRect(x: 748, y: 201, width: 56, height: 412), CGRect(x: 760, y: 621, width: 32, height: 30))
+    ] {
+        for inset: CGFloat in [10, 24, 48, 72] {
+            for footer in [button, nil] {
+                for width in [tabs.width, 56, 240] {
+                    let row = OverlayGeometry.frame(axWindow: crowded, sidebar: tabs, primaryScreenHeight: 1200,
+                                                    profileCount: 20, bottomInset: inset, footer: footer,
+                                                    rowSidebarWidth: width)
+                    let ax = OverlayGeometry.cocoaRect(axRect: row, primaryScreenHeight: 1200)
+                    precondition(crowded.contains(ax) && ax.maxX <= tabs.maxX)
+                    precondition(!ax.intersects(tabs) && ax.minX >= button.midX + 8)
+                    precondition(abs(ax.midY - button.midY) <= 2)
+                    precondition(row.width == (tabs.width == 56 ? 18 : 32))
+                    let window = OverlayGeometry.cocoaRect(axRect: crowded, primaryScreenHeight: 1200)
+                    let flyout = OverlayGeometry.flyout(anchor: row, window: window, profileCount: 20)
+                    precondition(window.contains(flyout) && flyout.contains(row))
+                    precondition(flyout.minX == row.minX && flyout.width > row.width)
+                }
+            }
+        }
+        // A separately anchored footer can still be at the bottom after tabs close.
+        var short = tabs
+        short.size.height = 62
+        let row = OverlayGeometry.frame(axWindow: crowded, sidebar: short, primaryScreenHeight: 1200,
+                                        profileCount: 6, bottomInset: 10, footer: button)
+        precondition(row.maxX <= tabs.maxX && row.minX > button.midX)
+    }
+    print("PASS: short lists stay anchored, crowded rails clear tabs and New Tab during folds")
 }

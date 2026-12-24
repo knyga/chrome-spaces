@@ -15,12 +15,13 @@ func checkProfilePagination() {
     for width in 84...600 {
         for count in 1...40 {
             let layout = ProfileRowLayout(width: CGFloat(width), count: count)
-            assert(layout.scrolls == (count * 30 > width))
+            assert(layout.scrolls == (count * 30 > width - 8))
             assert(layout.cellWidth >= 30 && layout.cellWidth <= 40)
-            assert(layout.scrolls || layout.cellWidth * CGFloat(count) <= CGFloat(width))
+            assert(layout.cellWidth * CGFloat(layout.visibleCount) <= CGFloat(width - 8))
+            assert(layout.visibleCount == min(count, (width - 8) / 30))
         }
     }
     let expanded = ProfileRowLayout(width: 224, count: 6)
-    assert(!expanded.scrolls && expanded.cellWidth == 37)
+    assert(!expanded.scrolls && expanded.cellWidth == 36)
     print("PASS: repeated folds, all six avatars at 224pt, scroll only for overflow")
 }

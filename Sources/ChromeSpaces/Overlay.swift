@@ -2,11 +2,85 @@ import AppKit
 import SwiftUI
 import ChromeSpacesCore
 
+// The native window keeps its final hit area throughout the reveal. Animate
+// only the mask and artwork so buttons never reflow under the pointer.
+struct FlyoutMotion {
+    var progress: CGFloat = 1
+    var spread: CGFloat = 1
+    var originWidth: CGFloat = 32
+
+    static func smooth(_ value: CGFloat) -> CGFloat {
+        let t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
+    }
+
+    func sample(open: Bool, elapsed: TimeInterval) -> FlyoutMotion {
+        let distance = open ? 1 - progress : progress
+        let duration = (open ? 0.320 : 0.210) * distance
+        let t = duration > 0 ? min(1, max(0, elapsed / duration)) : 1
+        let eased = open ? 1 - pow(1 - t, 4) : Self.smooth(t)
+        return FlyoutMotion(progress: open ? progress + distance * t : progress * (1 - t),
+                            spread: open ? spread + (1 - spread) * eased : spread * (1 - eased),
+                            originWidth: originWidth)
+    }
+
+    func reveal(_ index: Int) -> CGFloat {
+        if index == 0 { return 1 }
+        let delay = min(0.225, CGFloat(index) * 0.045)
+        return min(1, max(0, (progress - delay) / 0.77))
+    }
+}
+
 final class SpacesModel: ObservableObject {
     @Published var profiles: [ChromeProfile] = []
     @Published var active: String?
     @Published var busy = false
     @Published var needsBackdrop = false
+    @Published var flyout = false
+    @Published var motion = FlyoutMotion()
+    private var animation: Timer?
+    private var opening = false
+
+    func resetFlyout() {
+        animation?.invalidate()
+        animation = nil
+        opening = false
+        if flyout { flyout = false }
+    }
+
+    func animateFlyout(open: Bool, originWidth: CGFloat, reduceMotion: Bool, finished: @escaping () -> Void) {
+        guard opening != open else { return }
+        animation?.invalidate()
+        opening = open
+        if !flyout {
+            motion = FlyoutMotion(progress: 0, spread: 0, originWidth: originWidth)
+            flyout = true
+        }
+        let start = motion
+        if reduceMotion {
+            motion = start.sample(open: open, elapsed: 1)
+            if !open { resetFlyout() }
+            return
+        }
+        let began = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - began
+            self.motion = start.sample(open: open, elapsed: elapsed)
+            if self.motion.progress == (open ? 1 : 0) {
+                timer.invalidate()
+                self.animation = nil
+                if !open { self.resetFlyout(); finished() }
+            }
+        }
+        animation = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    var displayedProfiles: [ChromeProfile] {
+        guard flyout, let current = profiles.first(where: { $0.id == active }) else { return profiles }
+        return [current] + profiles.filter { $0.id != current.id }
+    }
     @Published var rowWidth: CGFloat = 44
     var images: [String: NSImage] = [:]
     var select: ((ChromeProfile) -> Void)?
@@ -14,6 +88,12 @@ final class SpacesModel: ObservableObject {
 
 struct ProfileRow: View {
     @ObservedObject var model: SpacesModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var hovered: String?
+    private var accent: Color {
+        scheme == .dark ? Color(red: 0.33, green: 0.77, blue: 1) : Color(red: 0, green: 0.37, blue: 0.84)
+    }
     var body: some View {
         Group {
             if model.rowWidth < 84 {
@@ -30,33 +110,72 @@ struct ProfileRow: View {
                 }
             } else {
                 profileList
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 48)
-        .background {
-            if model.needsBackdrop && model.rowWidth >= 84 {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(nsColor: .windowBackgroundColor))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                    .frame(maxWidth: .infinity)
+                    .mask(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: model.flyout ? revealHeight / 2 : 0)
+                            .frame(width: revealWidth, height: revealHeight)
                     }
             }
         }
+        .frame(maxWidth: .infinity)
+        .scaleEffect(min(1, model.rowWidth / 36))
+        .frame(height: min(48, model.rowWidth))
+        .background {
+            if model.rowWidth >= 84 {
+                let solid = model.needsBackdrop || reduceTransparency
+                let surface = scheme == .dark ? Color(red: 0.188, green: 0.192, blue: 0.204)
+                                              : Color(red: 0.95, green: 0.96, blue: 0.97)
+                Capsule(style: .circular)
+                    .fill(solid ? surface :
+                            Color.primary.opacity(scheme == .dark ? 0.075 : 0.055))
+                    .overlay(Capsule(style: .circular).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+                    .frame(width: revealWidth, height: revealHeight)
+                    .opacity(model.flyout ? FlyoutMotion.smooth(model.motion.progress * 5) : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var revealWidth: CGFloat {
+        let m = model.motion
+        return model.flyout ? m.originWidth + (model.rowWidth - m.originWidth) * m.spread : model.rowWidth
+    }
+
+    private var revealHeight: CGFloat {
+        let m = model.motion
+        return model.flyout ? m.originWidth + (46 - m.originWidth) * m.spread : 46
+    }
+
+    private func movingAvatar(_ profile: ChromeProfile, index: Int, layout: ProfileRowLayout) -> some View {
+        let m = model.motion
+        let k = model.flyout ? m.reveal(index) : 1
+        let remaining = pow(1 - k, 4)
+        let first = model.flyout && index == 0
+        let center = (model.rowWidth - CGFloat(layout.visibleCount - 1) * layout.cellWidth) / 2
+        let shift = first ? (m.originWidth / 2 - center) * (1 - m.spread) : -13 * remaining
+        let scale = first ? 1 + (min(1, m.originWidth / 36) - 1) * (1 - m.spread)
+                          : 1 - 0.36 * remaining + 0.045 * sin(.pi * k)
+        return avatar(profile)
+            .scaleEffect(min(1, layout.cellWidth / 34) * scale)
+            .offset(x: shift)
+            .opacity(FlyoutMotion.smooth(k * 1.75))
     }
 
     @ViewBuilder private var profileList: some View {
         let layout = ProfileRowLayout(width: model.rowWidth, count: model.profiles.count)
         let row = HStack(spacing: 0) {
-            ForEach(model.profiles) { profile in
+            ForEach(Array(model.displayedProfiles.enumerated()), id: \.element.id) { index, profile in
                 Button { ProfileTooltip.shared.hide(); model.select?(profile) } label: {
-                    avatar(profile)
-                        .scaleEffect(min(1, layout.cellWidth / 36))
+                    movingAvatar(profile, index: index, layout: layout)
                         .frame(width: layout.cellWidth, height: 40)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(model.busy)
+                .buttonStyle(ProfileButtonStyle()).disabled(model.busy)
+                .allowsHitTesting(!model.flyout || model.motion.reveal(index) > 0.45)
+                .onHover { inside in
+                    if inside { hovered = profile.id }
+                    else if hovered == profile.id { hovered = nil }
+                }
                 .background(ProfileHoverTarget(name: profile.menuName))
                 .accessibilityLabel("Switch to \(profile.menuName)")
                 .accessibilityValue(model.active == profile.id ? "Active profile" : "")
@@ -65,41 +184,92 @@ struct ProfileRow: View {
         }
         if layout.scrolls {
             ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) { row }
-                    .onAppear { if let id = model.active { proxy.scrollTo(id, anchor: .center) } }
-                    .onChange(of: model.active) { id in
-                        if let id { proxy.scrollTo(id, anchor: .center) }
+                Group {
+                    if #available(macOS 14, *) {
+                        ScrollView(.horizontal, showsIndicators: false) { row.scrollTargetLayout() }
+                            .scrollTargetBehavior(.viewAligned)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) { row }
                     }
+                }
+                .onAppear { revealActive(proxy, layout) }
+                .onChange(of: model.active) { _ in revealActive(proxy, layout) }
+                .onChange(of: model.rowWidth) { _ in revealActive(proxy, layout) }
             }
-            .frame(height: 40)
+            .frame(width: layout.cellWidth * CGFloat(layout.visibleCount), height: 40)
+            .id(layout.visibleCount)
         } else {
             row
         }
     }
 
+    private func revealActive(_ proxy: ScrollViewProxy, _ layout: ProfileRowLayout) {
+        let profiles = model.displayedProfiles
+        guard let i = profiles.firstIndex(where: { $0.id == model.active }) else { return }
+        let start = min(max(0, i - layout.visibleCount / 2), model.profiles.count - layout.visibleCount)
+        proxy.scrollTo(profiles[start].id, anchor: .leading)
+    }
+
     private func avatar(_ profile: ChromeProfile) -> some View {
-        ZStack {
+        let active = model.active == profile.id
+        let highlighted = hovered == profile.id
+        return ZStack {
             if let image = model.images[profile.id] {
-                Image(nsImage: image).resizable().scaledToFill()
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
             } else {
                 Circle().fill(color(profile.id).gradient)
                 Text(String(profile.name.prefix(2)).uppercased())
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
             }
         }
-        .frame(width: 28, height: 28).clipShape(Circle())
-        .padding(3)
-        .overlay(Circle().stroke(model.active == profile.id ? Color.accentColor : .clear, lineWidth: 2))
-        .frame(width: 36, height: 40)
+        .frame(width: 26, height: 26).clipShape(Circle())
+        .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
+        .frame(width: 32, height: 32)
+        .overlay(Circle().strokeBorder(active ? accent : highlighted ? Color.primary.opacity(0.35) : .clear,
+                                       lineWidth: active ? 1.75 : 1))
+        .offset(y: -1)
+        .frame(width: 34, height: 40)
+        .overlay(alignment: .bottom) {
+            if active && model.rowWidth >= 84 {
+                Capsule(style: .circular).fill(accent).frame(width: 9, height: 2)
+                    .opacity(model.flyout ? FlyoutMotion.smooth(model.motion.progress * 2) : 1)
+            }
+        }
     }
 
     private func color(_ id: String) -> Color {
         let hash = id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff }
-        return Color(hue: Double(hash % 360) / 360, saturation: 0.5, brightness: 0.65)
+        return Color(hue: Double((hash * 137) % 360) / 360, saturation: 0.68, brightness: 0.51)
+    }
+}
+
+private struct ProfileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.92 : 1)
+    }
+}
+
+enum OverlayTheme: String, CaseIterable {
+    case system = "Follow macOS", light = "Light", dark = "Dark"
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
     }
 }
 
 final class OverlayPanel: NSPanel {
+    func applyTheme(_ theme: OverlayTheme) {
+        let desired = theme.appearance
+        guard appearance?.name != desired?.name else { return }
+        ProfileTooltip.shared.hide()
+        appearance = desired
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     override func orderOut(_ sender: Any?) {
@@ -183,6 +353,7 @@ private final class ProfileTooltip {
     func show(_ name: String, anchor: NSRect, parent: NSWindow, owner: ObjectIdentifier) {
         hide()
         self.owner = owner
+        panel.appearance = parent.appearance
         label.stringValue = name
         let size = NSSize(width: min(360, label.intrinsicContentSize.width + 20), height: 30)
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) }) ?? parent.screen

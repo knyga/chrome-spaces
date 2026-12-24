@@ -8,9 +8,9 @@ Keep work, personal, and other Chrome profiles within reach. Chrome Spaces place
 
 ## Preview
 
-**Expanded vertical tabs sidebar** — the profile row sits at the bottom. Click an avatar to switch; the blue ring marks the active profile.
+**Expanded vertical tabs sidebar** — the profile row sits at the bottom. Click an avatar to switch; a blue ring and short underline mark the active profile.
 
-![Light preview with an expanded vertical tabs sidebar and three profile buttons at the bottom](docs/images/expanded-sidebar.png)
+![Light preview with an expanded vertical tabs sidebar and six profile buttons at the bottom](docs/images/expanded-sidebar.png)
 
 **Collapsed sidebar** — only the active profile is shown. Expand the sidebar to see the full profile row again.
 
@@ -24,11 +24,11 @@ These previews render the app's native profile controls with synthetic profiles 
 - Switch through Chrome's own Profiles menu, reusing an existing window when possible.
 - Highlight the active profile and show its name on hover.
 - Collapse to the current profile avatar when the sidebar is too narrow for the profile row.
-- Blend into light, dark, and custom Chrome sidebar themes with a transparent overlay.
+- Group profiles in a translucent tray with light, dark, and reduced-transparency appearances.
 - Follow the active Chrome window and keep the switcher visible when working side by side with another app.
 - Configure global shortcuts from the menu bar.
 - Optionally minimize other Chrome windows for a single-window experience.
-- Preserve window position and size across switches.
+- Preserve window position and size across switches. Only browser windows with a detectable tab strip participate in resizing and minimization. Picture-in-picture windows stay independent.
 - Prefer vertical tabs automatically (currently English-language Chrome menus).
 - Optionally create profile-specific Dock launchers and keep their icons current.
 
@@ -83,13 +83,14 @@ A stable Developer ID signature is recommended for distribution. Keep one instal
 ## Controls
 
 - Click a profile icon to switch. If the icons don’t fit in one row, scroll horizontally to reach the rest.
-- With a narrow or collapsed sidebar, the overlay displays the active profile only. Expand the sidebar to use the profile row, or switch with a configured keyboard shortcut.
+- A narrow sidebar shows just the active profile. Hover over its avatar to open the row to the right, with your current profile first.
 - **Show Only Active Profile** minimizes other regular Chrome windows, including additional windows of the same profile. Disabling it or quitting normally restores windows the mode minimized. Manually minimized windows are left alone. Native fullscreen windows are not forced out of fullscreen.
 - **Prefer Vertical Tabs** is on by default. It uses Chrome's native menu command; disabling it stops enforcement but does not revert settings already applied.
 - **Keyboard Shortcuts → profile → Record Shortcut…** records a modifier/key combination. Escape cancels. **Set ⌃⌥1–9 Defaults** assigns shortcuts in the displayed order.
+- **Overlay Theme for This Profile** lets you choose Dark or Light when Chrome differs from macOS. The default is **Follow macOS**.
 - **Refresh Profiles**, **Bottom Spacing**, and **Show Sidebar Overlay** are available from the menu bar.
 
-The overlay cannot reserve space inside Chrome, so it may cover tabs near the sidebar bottom. Profiles with indistinguishable display names are rejected instead of guessed. Missing avatar files use monograms.
+When the sidebar fills up, the active avatar sits at the right end of the New Tab row. Hover to expand it and move away to fold it back. Use **Bottom Spacing** to adjust its height or **Show Sidebar Overlay** to hide it. Profiles with indistinguishable display names are rejected instead of guessed. Missing avatar files use monograms.
 
 ## Optional Dock launchers
 

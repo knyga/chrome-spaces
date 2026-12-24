@@ -115,15 +115,32 @@ public enum OverlayGeometry {
             (rect.height > 0 && rect.minY >= window.minY + 40)
     }
 
-    /// AXTabGroup height follows tab content in some Chrome layouts. Use it only
-    /// for horizontal placement; anchor vertically to the browser window.
+    /// Use the right end of the New Tab row when the normal bottom anchor is occupied.
+    /// AX coordinates increase downwards. The animated rail can be wider than the
+    /// settled width used for laying out whole profile buttons.
     public static func frame(axWindow: CGRect, sidebar: CGRect, primaryScreenHeight: CGFloat,
-                             profileCount: Int, bottomInset: CGFloat) -> CGRect {
-        let column = CGRect(x: sidebar.minX, y: axWindow.minY,
-                            width: sidebar.width, height: axWindow.height)
-        return frame(window: cocoaRect(axRect: column, primaryScreenHeight: primaryScreenHeight),
-                     sidebarWidth: sidebar.width, profileCount: profileCount, bottomInset: bottomInset)
+                             profileCount: Int, bottomInset: CGFloat, footer: CGRect? = nil,
+                             rowSidebarWidth: CGFloat? = nil) -> CGRect {
+        let width = rowSidebarWidth ?? sidebar.width
+        let window = cocoaRect(axRect: axWindow, primaryScreenHeight: primaryScreenHeight)
+        var row = frame(window: window, sidebarWidth: width, profileCount: profileCount, bottomInset: bottomInset)
+        row.origin.x += sidebar.minX - axWindow.minX
+        // Allow for an 8pt gap and 32pt button even when AX omits the footer.
+        let occupiedBottom = max(sidebar.maxY + 40, footer?.maxY ?? sidebar.maxY)
+        guard primaryScreenHeight - row.maxY < occupiedBottom + 4 else { return row }
+        // Leave the central + and its click target clear, even on a 56pt rail.
+        let size = min(32, max(12, floor(sidebar.width / 2) - 10))
+        let rightInset: CGFloat = sidebar.width >= 100 ? 12 : 1
+        let center = min(footer?.midY ?? sidebar.maxY + 24, axWindow.maxY - size / 2 - 4)
+        return CGRect(x: sidebar.maxX - rightInset - size,
+                      y: primaryScreenHeight - center - size / 2, width: size, height: size)
     }
+
+    public static func flyout(anchor: CGRect, window: CGRect, profileCount: Int) -> CGRect {
+        let width = min(window.maxX - anchor.minX - 4, min(408, max(84, CGFloat(profileCount) * 36 + 8)))
+        return CGRect(x: anchor.minX, y: max(window.minY + 4, anchor.midY - 24), width: width, height: 48)
+    }
+
     public static func cocoaRect(axRect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
         CGRect(x: axRect.minX, y: primaryScreenHeight - axRect.maxY, width: axRect.width, height: axRect.height)
     }

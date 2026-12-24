@@ -16,6 +16,27 @@ for trusted in [false, true, false] {
 NSStatusBar.system.removeStatusItem(item)
 print("PASS: menu bar warning and restored icon")
 
+// Nonuniform artwork with a red Dock badge and green lower half. Cropping
+// above the badge used to shift the center of the portrait down and cut it off.
+let launcher = NSImage(size: NSSize(width: 100, height: 100))
+launcher.lockFocus()
+NSColor.blue.setFill()
+NSRect(x: 8, y: 8, width: 84, height: 84).fill()
+NSColor.green.setFill()
+NSRect(x: 8, y: 8, width: 84, height: 42).fill()
+NSColor.red.setFill()
+NSRect(x: 53, y: 6, width: 42, height: 29).fill()
+launcher.unlockFocus()
+let portrait = ProfileIcon.sidebarAvatar(from: launcher)
+let pixels = NSBitmapImageRep(data: portrait.tiffRepresentation!)!
+func portraitSample(_ x: Int, _ y: Int) -> NSColor {
+    pixels.colorAt(x: x * pixels.pixelsWide / 64, y: y * pixels.pixelsHigh / 64)!.usingColorSpace(.sRGB)!
+}
+precondition(portraitSample(32, 28).blueComponent > 0.8)
+precondition(portraitSample(32, 36).greenComponent > 0.8)
+precondition(portraitSample(44, 50).greenComponent > 0.8)
+print("PASS: launcher portrait stays centered without the Dock badge")
+
 let model = SpacesModel()
 model.profiles = MenuProfiles.parse(["Amber", "Sky", "Forest", "Violet", "Ocean", "Ruby", "", "Edit…"])
 model.active = model.profiles[2].id
@@ -24,6 +45,8 @@ for (name, appearance, width, backdrop) in [
     ("light", NSAppearance.Name.aqua, 224, true),
     ("dark", .darkAqua, 224, true),
     ("expanded", .aqua, 224, false),
+    ("overflow", .darkAqua, 118, false),
+    ("even overflow", .aqua, 144, false),
     ("compact", .darkAqua, 44, false)
 ] {
     panel.appearance = NSAppearance(named: appearance)
@@ -36,16 +59,129 @@ for (name, appearance, width, backdrop) in [
     let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
     host.cacheDisplay(in: host.bounds, to: bitmap)
     let sample = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 12)!.usingColorSpace(.sRGB)!
+    if width >= 84 {
+        // The selection dash is centered under the active avatar, including after auto-scroll.
+        let layout = ProfileRowLayout(width: CGFloat(width), count: model.profiles.count)
+        let first = max(0, 2 - layout.visibleCount / 2)
+        let center = CGFloat(width) / 2 + (CGFloat(2 - first) - CGFloat(layout.visibleCount - 1) / 2) * layout.cellWidth
+        let x = Int(center * CGFloat(bitmap.pixelsWide) / CGFloat(width))
+        let marker = (41...43).contains { point in
+            let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh * point / 48)!.usingColorSpace(.sRGB)!
+            return pixel.blueComponent - pixel.redComponent > 0.35
+        }
+        precondition(marker, "Missing active marker in \(name)")
+    }
     if backdrop {
         precondition(sample.alphaComponent > 0.9)
         precondition(appearance == .aqua ? sample.redComponent > 0.6 : sample.redComponent < 0.5)
     } else {
-        precondition(sample.alphaComponent < 0.05)
-        let count = width < 84 ? 1 : model.profiles.count
+        precondition(bitmap.colorAt(x: 0, y: 0)!.alphaComponent < 0.05)
+        let layout = ProfileRowLayout(width: CGFloat(width), count: model.profiles.count)
+        let count = width < 84 ? 1 : layout.visibleCount
         for i in 0..<count {
-            let x = (2 * i + 1) * bitmap.pixelsWide / (2 * count)
+            let center = CGFloat(width) / 2 + (CGFloat(i) - CGFloat(count - 1) / 2) * layout.cellWidth
+            let x = Int(center * CGFloat(bitmap.pixelsWide) / CGFloat(width))
             precondition(bitmap.colorAt(x: x, y: bitmap.pixelsHigh / 2)!.alphaComponent > 0.9)
         }
     }
     print("PASS: \(name) panel")
 }
+
+// The crowded-sidebar placement uses a solid backdrop over the page.
+// Deliver events only to the synthetic panel, never to Chrome.
+for width: CGFloat in [18, 32] {
+    model.rowWidth = width
+    panel.setFrame(NSRect(x: 0, y: 0, width: width, height: width), display: true)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+    let host = panel.contentView!
+    let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    precondition(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)!.alphaComponent > 0.9)
+}
+model.flyout = true
+let expected = [model.profiles[2]] + model.profiles.filter { $0.id != model.active }
+precondition(model.displayedProfiles == expected)
+model.rowWidth = 224
+model.needsBackdrop = true
+var selections: [String] = []
+model.select = { selections.append($0.id) }
+// AppKit dispatches mouse events only to an ordered window.
+panel.alphaValue = 0
+panel.setFrame(NSRect(x: 240, y: 100, width: 224, height: 48), display: true)
+panel.orderFrontRegardless()
+panel.contentView!.layoutSubtreeIfNeeded()
+RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+for i in model.profiles.indices {
+    let center = NSPoint(x: 22 + i * 36, y: 24)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: center, modifierFlags: [],
+                                       timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: panel.windowNumber, context: nil,
+                                       eventNumber: 0, clickCount: 1, pressure: 1)!
+        panel.sendEvent(event)
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+}
+panel.orderOut(nil)
+precondition(selections == expected.map(\.id))
+model.flyout = false
+precondition(model.displayedProfiles == model.profiles)
+print("PASS: mini avatars, active-first flyout clicks and original order on exit")
+
+// Sample real rendered frames without relying on wall-clock scheduling.
+for size: CGFloat in [18, 32] {
+    let folded = FlyoutMotion(progress: 0, spread: 0, originWidth: size)
+    let opened = folded.sample(open: true, elapsed: 0.320)
+    precondition(opened.progress == 1 && opened.spread == 1 && opened.reveal(5) == 1)
+    let midway = folded.sample(open: true, elapsed: 0.10)
+    precondition(midway.reveal(1) > midway.reveal(5))
+    let closing = midway.sample(open: false, elapsed: 0.03)
+    precondition(closing.spread < midway.spread)
+    precondition(closing.sample(open: true, elapsed: 0).spread == closing.spread)
+    precondition(opened.sample(open: false, elapsed: 0.210).spread == 0)
+    model.flyout = true
+    var previous = -1
+    for t in [0.0, 0.04, 0.10, 0.32] {
+        model.motion = folded.sample(open: true, elapsed: t)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        let host = panel.contentView!
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let y = bitmap.pixelsHigh / 2
+        let pixels = (0..<bitmap.pixelsWide).filter { bitmap.colorAt(x: $0, y: y)!.alphaComponent > 0.5 }
+        precondition(pixels.count > previous && pixels.count > 5)
+        previous = pixels.count
+    }
+    model.resetFlyout()
+}
+model.animateFlyout(open: true, originWidth: 32, reduceMotion: true) {}
+precondition(model.flyout && model.motion.progress == 1)
+model.animateFlyout(open: false, originWidth: 32, reduceMotion: true) {}
+precondition(!model.flyout)
+model.animateFlyout(open: true, originWidth: 32, reduceMotion: false) {}
+RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.40))
+precondition(model.flyout && model.motion.progress == 1)
+var completed = false
+model.animateFlyout(open: false, originWidth: 32, reduceMotion: false) { completed = true }
+RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.30))
+precondition(completed && !model.flyout)
+print("PASS: rendered reveal, stagger, reversal, timing and Reduce Motion")
+
+// The profile override must survive a fold and a change of active profile.
+model.flyout = true
+for theme in [OverlayTheme.dark, .light, .dark] {
+    panel.applyTheme(theme)
+    for time in [0.09, 0.32] {
+        model.motion = FlyoutMotion(progress: 0, spread: 0).sample(open: true, elapsed: time)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        let host = panel.contentView!
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let pixel = bitmap.colorAt(x: bitmap.pixelsWide / 3, y: bitmap.pixelsHigh / 8)!.usingColorSpace(.sRGB)!
+        precondition(pixel.alphaComponent > 0.9)
+        precondition(theme == .dark ? pixel.redComponent < 0.3 : pixel.redComponent > 0.8)
+    }
+}
+panel.applyTheme(.system)
+precondition(panel.appearance == nil)
+print("PASS: dark and light flyout pixels during and after unfold, system reset")

@@ -36,3 +36,42 @@ public static func png(profile: ChromeProfile, pixels: Int) -> Data {
 }
 
 }
+
+extension ProfileIcon {
+    /// Display a generated launcher at sidebar size without its Dock-only initials badge.
+    public static func sidebarAvatar(from icon: NSImage) -> NSImage {
+        // Use the launcher's 128px representation at native size. A 104px
+        // center crop downsamples evenly to both 26pt and 52px avatars.
+        let thumbnail = NSImage(size: NSSize(width: 104, height: 104))
+        thumbnail.lockFocus()
+        defer { thumbnail.unlockFocus() }
+        // Remove the launcher's outer padding only. Preserve the same centered
+        // framing for photos and illustrations, including the lower half of faces.
+        let artwork = NSRect(x: -12, y: -12, width: 128, height: 128)
+        icon.draw(in: artwork)
+        let badge = NSRect(x: 55, y: 0, width: 49, height: 34)
+        // Flat illustrations have a uniform margin. Preserve their asymmetry.
+        if let source = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let bitmap = NSBitmapImageRep(cgImage: source)
+            let samples = [(12, 13), (51, 13), (12, 50)].compactMap { x, y in
+                bitmap.colorAt(x: x * bitmap.pixelsWide / 64, y: y * bitmap.pixelsHigh / 64)?.usingColorSpace(.sRGB)
+            }
+            if let color = samples.first, samples.count == 3, samples.allSatisfy({ $0 == color }) {
+                let patch = NSRect(x: icon.size.width * 0.18, y: icon.size.height * 0.78, width: 1, height: 1)
+                icon.draw(in: badge, from: patch, operation: .copy, fraction: 1)
+                return thumbnail
+            }
+        }
+        // The badge is baked into the bottom-right corner. Reflect the opposite
+        // corner inside that small region instead of enlarging the entire photo.
+        NSGraphicsContext.saveGraphicsState()
+        badge.clip()
+        let mirror = NSAffineTransform()
+        mirror.translateX(by: 104, yBy: 0)
+        mirror.scaleX(by: -1, yBy: 1)
+        mirror.concat()
+        icon.draw(in: artwork)
+        NSGraphicsContext.restoreGraphicsState()
+        return thumbnail
+    }
+}

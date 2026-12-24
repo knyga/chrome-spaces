@@ -3,10 +3,13 @@ import Foundation
 public struct ProfileRowLayout {
     public let cellWidth: CGFloat
     public let scrolls: Bool
+    public let visibleCount: Int
 
     public init(width: CGFloat, count: Int) {
-        cellWidth = max(30, min(40, floor(width / CGFloat(max(1, count)))))
-        scrolls = cellWidth * CGFloat(count) > width
+        let available = max(0, width - 8) // inset the buttons from both capsule ends
+        visibleCount = min(count, max(1, Int(available / 30)))
+        cellWidth = max(30, min(40, floor(available / CGFloat(max(1, visibleCount)))))
+        scrolls = count > visibleCount
     }
 }
 

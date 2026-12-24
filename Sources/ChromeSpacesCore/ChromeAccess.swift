@@ -124,7 +124,7 @@ extension ChromeAccess: WindowManaging {
 
 extension ChromeAccess {
     @discardableResult public func setFrame(_ rect: CGRect, window: AXUIElement) -> Bool {
-        guard isStandardWindow(window), !isFullscreen(window) else { return false }
+        guard isBrowserWindow(window), !isFullscreen(window) else { return false }
         var point = rect.origin; var size = rect.size
         guard let position = AXValueCreate(.cgPoint, &point), let dimensions = AXValueCreate(.cgSize, &size) else { return false }
         // Set location first to move to the intended display before applying the size.

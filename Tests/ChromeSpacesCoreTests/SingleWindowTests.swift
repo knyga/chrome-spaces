@@ -10,6 +10,7 @@ private final class FakeWindows: WindowManaging {
     var operations: [String] = []
     func sameWindow(_ lhs: Int, _ rhs: Int) -> Bool { lhs == rhs }
     func isStandardWindow(_ window: Int) -> Bool { live.contains(window) && window != 4 }
+    func isBrowserWindow(_ window: Int) -> Bool { isStandardWindow(window) && window != 5 }
     func isMinimized(_ window: Int) -> Bool { minimized.contains(window) }
     func isFullscreen(_ window: Int) -> Bool { fullscreen.contains(window) }
     func setMinimized(_ value: Bool, window: Int) -> Bool {
@@ -47,6 +48,22 @@ func checkSingleWindowMode() {
     backend.live.removeAll { $0 == 2 }
     XCTAssertEqual(mode.restore(), 0) // Closed parked windows don't leak or cause errors.
     XCTAssertEqual(mode.parkedCount, 0)
+
+    // A Document PiP popup has the standard subrole but no browser tabs.
+    let meeting = FakeWindows()
+    meeting.live.append(5)
+    let duringCall = SingleWindowMode(backend: meeting)
+    XCTAssertEqual(meeting.isStandardWindow(5), true)
+    XCTAssertEqual(duringCall.focusOnly(5), 0)
+    XCTAssertEqual(meeting.operations, [])
+    XCTAssertEqual(duringCall.focusOnly(1), 0)
+    XCTAssertEqual(duringCall.focusOnly(5), 0)
+    XCTAssertEqual(meeting.operations, ["2:true"])
+    XCTAssertEqual(duringCall.focusOnly(2), 0)
+    XCTAssertEqual(meeting.operations, ["2:true", "2:false", "1:true"])
+    XCTAssertEqual(duringCall.restore(), 0)
+    XCTAssertEqual(meeting.minimized, Set([3]))
+    print("PASS: picture-in-picture never parks the browser or gets parked on profile switches")
 
     let failed = FakeWindows()
     let retry = SingleWindowMode(backend: failed)
