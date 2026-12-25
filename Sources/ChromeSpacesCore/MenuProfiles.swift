@@ -25,7 +25,7 @@ public enum MenuProfiles {
         }
     }
 
-    // Launcher labels are useful for artwork only. They cannot prove directory identity.
+    // Artwork lookup only. Dock requests separately validate the launcher manifest and directory ID.
     public static func icons() -> [String: URL] {
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Chrome Spaces Profiles")
         let apps = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []

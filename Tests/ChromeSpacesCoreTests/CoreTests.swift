@@ -79,6 +79,7 @@ final class CoreTests {
         print("PASS: privacy pane names across macOS versions")
         try checkLauncherSync()
         checkPlacementAndLinks()
+        try checkDockProfiles()
         checkProfilePagination()
         checkOverlayAnchor()
         checkSingleWindowMode()

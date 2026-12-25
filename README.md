@@ -72,7 +72,7 @@ Collapsing the sidebar shows only the active profile's avatar. Expand it again t
 
 A warning triangle next to **Chrome Spaces** in the menu bar means Accessibility is unavailable. The app rechecks every three seconds and reconnects when access returns.
 
-With Chrome running, Chrome Spaces can use the English **Profiles** menu through Accessibility. It rechecks the menu every three seconds and uses matching Dock launcher icons or initials. Directory-based shortcuts and Dock links are unavailable in this mode. Select **Refresh Profiles** to retry file access.
+With Chrome running, Chrome Spaces can use the English **Profiles** menu through Accessibility. It rechecks the menu every three seconds and uses matching Dock launcher icons or initials. Installed Dock shortcuts still work through their local launcher manifest. If Chrome is closed or only the profile chooser is open, the shortcut opens the requested profile directly. With a browser window open, Chrome Spaces requires a unique match between the launcher label and the Profiles menu. Regenerate shortcuts after renaming profiles. Select **Refresh Profiles** to retry file access.
 
 ### Rebuilding and Accessibility permission
 

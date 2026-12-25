@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var switchWork: DispatchWorkItem?
     private var message: String?
     private var usingMenu = false
+    private var pendingDockID: String?
+    private var dockRetry: DispatchWorkItem?
     private var trusted = AXIsProcessTrusted()
     private func statusMessage(trusted: Bool, menuBarReadable: Bool?) -> String? {
         if !trusted { return SwitchError.permission.localizedDescription }
@@ -34,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard usingMenu else { return nil }
         return model.profiles.isEmpty
             ? "Open a Chrome window with an English Profiles menu to show the switcher."
-            : "Using Chrome’s Profiles menu. Profile directory links are unavailable."
+            : "Using Chrome’s Profiles menu and installed Dock shortcuts."
     }
     private var recorder: Any?
     private var recordingAlert: NSAlert?
@@ -102,8 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             guard current, self.usingMenu, !self.model.busy else { return }
-            let profiles = self.access.menuProfiles()
-            if profiles != self.model.profiles { self.applyProfiles(profiles) }
+            self.refreshMenuProfiles()
         }
         diagnosticToken = DistributedNotificationCenter.default().addObserver(forName: .init("dev.chromespaces.status.request"), object: nil, queue: .main) { [weak self] note in
             guard let self, let nonce = note.userInfo?["nonce"] as? String else { return }
@@ -122,15 +123,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ], deliverImmediately: true)
         }
         updateOverlay()
+        if let id = pendingDockID {
+            pendingDockID = nil
+            openDockProfile(id)
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let id = urls.compactMap({ ProfileLink.profileID(from: $0) }).last,
-              let profile = model.profiles.first(where: { $0.id == id }) else { return }
-        select(profile)
+        guard let id = urls.compactMap({ ProfileLink.profileID(from: $0) }).last else { return }
+        // Launch Services can deliver the shortcut before didFinishLaunching.
+        guard tracker != nil else { pendingDockID = id; return }
+        openDockProfile(id)
+    }
+
+    private func openDockProfile(_ id: String) {
+        dockRetry?.cancel()
+        guard !model.busy else { pendingDockID = id; return }
+        do {
+            let launchers = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Applications/Chrome Spaces Profiles")
+            let request = try DockProfile(id: id, profiles: model.profiles, usingMenu: usingMenu,
+                launchers: usingMenu ? DockProfile.installed(in: launchers, host: Bundle.main.bundleURL) : [])
+            routeDockProfile(request, retries: 6)
+        } catch { report(error.localizedDescription) }
+    }
+
+    private func routeDockProfile(_ request: DockProfile, retries: Int) {
+        guard !model.busy else { pendingDockID = request.id; return }
+        do {
+            let running = access.application != nil
+            let hasBrowser = running ? try access.hasBrowserWindow() : false
+            if usingMenu && hasBrowser { refreshMenuProfiles() }
+            switch try request.action(running: running, hasBrowser: hasBrowser, menu: model.profiles) {
+            case .launch(let directory):
+                try access.openDirectory(directory)
+                model.busy = true
+                message = nil
+                confirmSwitch(nil, started: Date())
+            case .select(let profile):
+                try performSelection(profile, fromDock: true)
+            }
+        } catch SwitchError.unavailable where retries > 0 {
+            // Chrome may expose a window before its menu. Only lookup failures
+            // are retryable. AXPress failures and timeouts never come here.
+            let retry = DispatchWorkItem { [weak self] in
+                self?.routeDockProfile(request, retries: retries - 1)
+            }
+            dockRetry = retry
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: retry)
+        } catch { report(error.localizedDescription) }
+    }
+
+    private func refreshMenuProfiles() {
+        let profiles = access.menuProfiles()
+        if profiles != model.profiles { applyProfiles(profiles) }
     }
     func applicationWillTerminate(_ notification: Notification) {
-        watcher?.cancel(); reloadWork?.cancel(); switchWork?.cancel()
+        watcher?.cancel(); reloadWork?.cancel(); switchWork?.cancel(); dockRetry?.cancel()
         singleWindow.restore()
         if let diagnosticToken { DistributedNotificationCenter.default().removeObserver(diagnosticToken) }
         if let recorder { NSEvent.removeMonitor(recorder) }
@@ -310,24 +359,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func select(_ profile: ChromeProfile) {
         guard !model.busy else { return }
-        do {
-            if let window = access.focusedWindow, access.isBrowserWindow(window), let rect = AX.rect(window) {
-                placement.record(window, frame: rect, fullscreen: access.isFullscreen(window))
-            }
-            if access.application == nil { try access.launch(profile) }
-            else { try access.switchProfile(profile, profiles: model.profiles) }
-            model.busy = true; message = nil
-            confirmSwitch(profile.id, deadline: Date().addingTimeInterval(8))
-        } catch { report(error.localizedDescription) }
+        do { try performSelection(profile, fromDock: false) }
+        catch { report(error.localizedDescription) }
     }
-    private func confirmSwitch(_ id: String, deadline: Date) {
+    private func performSelection(_ profile: ChromeProfile, fromDock: Bool) throws {
+        if let window = access.focusedWindow, access.isBrowserWindow(window), let rect = AX.rect(window) {
+            placement.record(window, frame: rect, fullscreen: access.isFullscreen(window))
+        }
+        if access.application == nil { try access.launch(profile) }
+        else { try access.switchProfile(profile, profiles: model.profiles) }
+        model.busy = true; message = nil
+        confirmSwitch(profile.id, started: Date(), fromDock: fromDock)
+    }
+    // A directory launch starts without a browser window. Chrome may leave
+    // every menu item unchecked until the first profile change.
+    private func confirmSwitch(_ id: String?, started: Date, fromDock: Bool = false) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.access.activeProfile(self.model.profiles) == id {
-                self.model.busy = false; self.tracker.connect(); self.updateOverlay()
-            } else if Date() >= deadline {
-                self.model.busy = false; self.report(SwitchError.timeout.localizedDescription)
-            } else { self.confirmSwitch(id, deadline: deadline) }
+            let elapsed = Date().timeIntervalSince(started)
+            let ready = self.access.focusedWindow.map {
+                self.access.isBrowserWindow($0) && !self.access.isMinimized($0)
+            } == true
+            let active = ready && id != nil ? self.access.activeProfile(self.model.profiles) : nil
+            if ready && (id == nil || active == id) {
+                if id == nil {
+                    self.access.application?.activate(options: [])
+                    if self.usingMenu { self.refreshMenuProfiles() }
+                }
+            } else if ready && fromDock && active == nil && elapsed >= 1 {
+                // AXPress succeeded, but there is no checkmark. Don't guess an
+                // active profile or retry with a duplicate command-line launch.
+                self.message = "Chrome accepted the shortcut but has not marked an active profile."
+            } else if elapsed >= (id == nil ? 15 : 8) {
+                self.report(SwitchError.timeout.localizedDescription)
+            } else {
+                self.confirmSwitch(id, started: started, fromDock: fromDock)
+                return
+            }
+            self.model.busy = false
+            self.tracker.connect()
+            self.updateOverlay()
+            if let next = self.pendingDockID {
+                self.pendingDockID = nil
+                self.openDockProfile(next)
+            }
         }
         switchWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)

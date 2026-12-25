@@ -99,11 +99,24 @@ public final class ChromeAccess {
         application?.activate(options: [])
     }
     public func launch(_ profile: ChromeProfile) throws {
-        guard application == nil, ProfileDiscovery.isSafeComponent(profile.id) else { throw SwitchError.unavailable }
+        guard application == nil else { throw SwitchError.unavailable }
+        try openDirectory(profile.id)
+    }
+
+    // An unreadable AX tree is not evidence that only the chooser is open.
+    public func hasBrowserWindow() throws -> Bool {
+        guard AXIsProcessTrusted() else { throw SwitchError.permission }
+        guard let app = axApplication, let windows = AX.value(app, kAXWindowsAttribute) as? [AXUIElement]
+        else { throw SwitchError.unavailable }
+        return windows.contains { isBrowserWindow($0) }
+    }
+
+    public func openDirectory(_ id: String) throws {
+        guard ProfileDiscovery.isSafeComponent(id) else { throw SwitchError.unavailable }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundleID) else { throw SwitchError.unavailable }
         let process = Process()
         process.executableURL = url.appendingPathComponent("Contents/MacOS/Google Chrome")
-        process.arguments = ["--profile-directory=\(profile.id)"]
+        process.arguments = ["--profile-directory=\(id)"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
