@@ -64,8 +64,8 @@ final class CoreTests {
         let above = OverlayGeometry.cocoaRect(axRect: CGRect(x: -1200, y: -900, width: 1000, height: 800), primaryScreenHeight: 900)
         XCTAssertEqual(above, CGRect(x: -1200, y: 1000, width: 1000, height: 800))
         let frame = OverlayGeometry.frame(window: above, sidebarWidth: 80, profileCount: 8, bottomInset: 10)
-        XCTAssertEqual(frame.width, 64)
-        XCTAssertEqual(frame.minX, -1192)
+        XCTAssertEqual(frame.width, 44)
+        XCTAssertEqual(frame.minX, -1194)
         XCTAssertEqual(frame.minY, 1010)
     }
 }

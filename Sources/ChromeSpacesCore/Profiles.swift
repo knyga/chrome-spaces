@@ -137,8 +137,12 @@ public enum OverlayGeometry {
     }
 
     public static func flyout(anchor: CGRect, window: CGRect, profileCount: Int) -> CGRect {
-        let width = min(window.maxX - anchor.minX - 4, min(408, max(84, CGFloat(profileCount) * 36 + 8)))
-        return CGRect(x: anchor.minX, y: max(window.minY + 4, anchor.midY - 24), width: width, height: 48)
+        let available = floor((window.maxX - anchor.minX - 4) / 2) * 2
+        let width = min(available, min(408, max(84, CGFloat(profileCount) * 36 + 8)))
+        let layout = ProfileRowLayout(width: width, count: profileCount)
+        // A tiny avatar shares the + row. Keep its left edge clear of the native button.
+        let x = anchor.width < 32 ? anchor.minX : anchor.midX - layout.firstCenter
+        return CGRect(x: x, y: max(window.minY, anchor.midY - 24), width: width, height: 48)
     }
 
     public static func cocoaRect(axRect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
@@ -146,7 +150,12 @@ public enum OverlayGeometry {
     }
     public static func frame(window: CGRect, sidebarWidth: CGFloat, profileCount: Int, bottomInset: CGFloat) -> CGRect {
         let available = max(44, min(sidebarWidth, window.width) - 16)
-        let width = min(available, CGFloat(profileCount) * 40 + 12)
-        return CGRect(x: window.minX + 8, y: window.minY + bottomInset, width: width, height: 48)
+        let proposed = min(available, CGFloat(profileCount) * 40 + 12)
+        // Chrome's collapsed rail is 56pt wide. Keep the first avatar on its
+        // centerline through intermediate widths, even when cell spacing changes.
+        let width: CGFloat = proposed < 84 ? 44 : floor(proposed / 2) * 2
+        let layout = ProfileRowLayout(width: width, count: profileCount)
+        return CGRect(x: window.minX + 28 - layout.firstCenter, y: window.minY + bottomInset,
+                      width: width, height: 48)
     }
 }

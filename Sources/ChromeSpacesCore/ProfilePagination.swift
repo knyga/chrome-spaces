@@ -4,12 +4,16 @@ public struct ProfileRowLayout {
     public let cellWidth: CGFloat
     public let scrolls: Bool
     public let visibleCount: Int
+    public let firstCenter: CGFloat
 
     public init(width: CGFloat, count: Int) {
         let available = max(0, width - 8) // inset the buttons from both capsule ends
         visibleCount = min(count, max(1, Int(available / 30)))
-        cellWidth = max(30, min(40, floor(available / CGFloat(max(1, visibleCount)))))
+        // Keep cell centers on whole points, including on non-Retina displays.
+        let perCell = available / CGFloat(max(1, visibleCount))
+        cellWidth = max(30, min(40, floor(perCell / 2) * 2))
         scrolls = count > visibleCount
+        firstCenter = width < 84 ? width / 2 : (width - CGFloat(visibleCount - 1) * cellWidth) / 2
     }
 }
 

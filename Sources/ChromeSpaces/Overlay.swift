@@ -114,11 +114,12 @@ struct ProfileRow: View {
                     .mask(alignment: .leading) {
                         RoundedRectangle(cornerRadius: model.flyout ? revealHeight / 2 : 0)
                             .frame(width: revealWidth, height: revealHeight)
+                            .offset(x: revealInset)
                     }
             }
         }
         .frame(maxWidth: .infinity)
-        .scaleEffect(min(1, model.rowWidth / 36))
+        .scaleEffect(model.rowWidth < 32 ? model.rowWidth / 36 : 1)
         .frame(height: min(48, model.rowWidth))
         .background {
             if model.rowWidth >= 84 {
@@ -130,10 +131,18 @@ struct ProfileRow: View {
                             Color.primary.opacity(scheme == .dark ? 0.075 : 0.055))
                     .overlay(Capsule(style: .circular).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
                     .frame(width: revealWidth, height: revealHeight)
+                    .offset(x: revealInset)
                     .opacity(model.flyout ? FlyoutMotion.smooth(model.motion.progress * 5) : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    private var revealInset: CGFloat {
+        let m = model.motion
+        guard model.flyout, m.originWidth >= 32 else { return 0 }
+        let center = ProfileRowLayout(width: model.rowWidth, count: model.profiles.count).firstCenter
+        return (center - m.originWidth / 2) * (1 - m.spread)
     }
 
     private var revealWidth: CGFloat {
@@ -150,11 +159,9 @@ struct ProfileRow: View {
         let m = model.motion
         let k = model.flyout ? m.reveal(index) : 1
         let remaining = pow(1 - k, 4)
-        let first = model.flyout && index == 0
-        let center = (model.rowWidth - CGFloat(layout.visibleCount - 1) * layout.cellWidth) / 2
-        let shift = first ? (m.originWidth / 2 - center) * (1 - m.spread) : -13 * remaining
-        let scale = first ? 1 + (min(1, m.originWidth / 36) - 1) * (1 - m.spread)
-                          : 1 - 0.36 * remaining + 0.045 * sin(.pi * k)
+        let tiny = model.flyout && index == 0 && m.originWidth < 32
+        let shift = tiny ? m.originWidth / 2 - layout.firstCenter : -13 * remaining
+        let scale = tiny ? m.originWidth / 36 : 1 - 0.36 * remaining + 0.045 * sin(.pi * k)
         return avatar(profile)
             .scaleEffect(min(1, layout.cellWidth / 34) * scale)
             .offset(x: shift)
@@ -227,7 +234,6 @@ struct ProfileRow: View {
         .frame(width: 32, height: 32)
         .overlay(Circle().strokeBorder(active ? accent : highlighted ? Color.primary.opacity(0.35) : .clear,
                                        lineWidth: active ? 1.75 : 1))
-        .offset(y: -1)
         .frame(width: 34, height: 40)
         .overlay(alignment: .bottom) {
             if active && model.rowWidth >= 84 {

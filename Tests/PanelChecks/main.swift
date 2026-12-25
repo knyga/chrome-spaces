@@ -187,3 +187,54 @@ for theme in [OverlayTheme.dark, .light, .dark] {
 panel.applyTheme(.system)
 precondition(panel.appearance == nil)
 print("PASS: dark and light flyout pixels during and after unfold, system reset")
+
+// Measure the avatar itself in screen coordinates, including the panel's origin.
+// A solid green fixture isolates it from the selection ring and reveal mask.
+let green = NSImage(size: NSSize(width: 32, height: 32))
+green.lockFocus()
+NSColor.green.setFill()
+NSRect(x: 0, y: 0, width: 32, height: 32).fill()
+green.unlockFocus()
+model.images[model.active!] = green
+func checkCenter(_ frame: CGRect, expected: CGPoint) {
+    model.rowWidth = frame.width
+    panel.setFrame(frame, display: true)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.06))
+    let host = panel.contentView!
+    let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    var bounds = CGRect.null
+    for x in 0..<min(bitmap.pixelsWide, 90) {
+        for y in 0..<bitmap.pixelsHigh {
+            let c = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            if c.greenComponent > 0.85 && c.redComponent < 0.15 && c.blueComponent < 0.15 {
+                bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+    }
+    let x = panel.frame.minX + bounds.midX * frame.width / CGFloat(bitmap.pixelsWide)
+    let y = panel.frame.maxY - bounds.midY * frame.height / CGFloat(bitmap.pixelsHigh)
+    precondition(abs(x - expected.x) <= 0.5 && abs(y - expected.y) <= 0.5,
+                 "Avatar moved to (\(x), \(y)) from \(expected) in \(frame)")
+}
+let browser = CGRect(x: 100, y: 100, width: 1000, height: 600)
+model.resetFlyout()
+for width: CGFloat in [56, 72, 118, 137, 160, 215, 239, 240, 56] {
+    let frame = OverlayGeometry.frame(window: browser, sidebarWidth: width, profileCount: 6, bottomInset: 10)
+    checkCenter(frame, expected: CGPoint(x: 128, y: 134))
+}
+for size: CGFloat in [18, 32, 44] {
+    let anchor = CGRect(x: 200, y: 150, width: size, height: size == 44 ? 48 : size)
+    let center = CGPoint(x: anchor.midX, y: anchor.midY)
+    checkCenter(anchor, expected: center)
+    let frame = OverlayGeometry.flyout(anchor: anchor, window: browser, profileCount: 6)
+    model.flyout = true
+    let start = FlyoutMotion(progress: 0, spread: 0, originWidth: size)
+    for time in [0.0, 0.04, 0.16, 0.32, 0.08, 0.0] {
+        model.motion = start.sample(open: true, elapsed: time)
+        checkCenter(frame, expected: center)
+    }
+    model.resetFlyout()
+    checkCenter(anchor, expected: center)
+}
+print("PASS: active avatar stays centered through sidebar resizing and flyout motion")

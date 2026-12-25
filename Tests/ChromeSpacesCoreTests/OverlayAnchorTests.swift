@@ -42,8 +42,16 @@ func checkOverlayAnchor() {
             let actual = OverlayGeometry.frame(axWindow: window, sidebar: tabs, primaryScreenHeight: 1200,
                                                profileCount: 8, bottomInset: 10)
             assert(actual.minY == 1200 - window.maxY + 10, "Tab count moved the overlay vertically")
-            assert(actual.minX == tabs.minX + 8, "Sidebar horizontal offset was lost")
+            assert(actual.minX + ProfileRowLayout(width: actual.width, count: 8).firstCenter == tabs.minX + 28)
             assert(actual.maxX <= tabs.maxX, "Overlay extends outside the sidebar")
+        }
+    }
+    for width in 56...360 {
+        for count in [2, 4, 6, 8, 20] {
+            let row = OverlayGeometry.frame(window: window, sidebarWidth: CGFloat(width), profileCount: count, bottomInset: 10)
+            let layout = ProfileRowLayout(width: row.width, count: count)
+            precondition(row.minX + layout.firstCenter == window.minX + 28)
+            precondition(row.midY == window.minY + 34)
         }
     }
     // Chrome's full expanded and folded rails, including pinned tabs.
@@ -66,7 +74,9 @@ func checkOverlayAnchor() {
                     let window = OverlayGeometry.cocoaRect(axRect: crowded, primaryScreenHeight: 1200)
                     let flyout = OverlayGeometry.flyout(anchor: row, window: window, profileCount: 20)
                     precondition(window.contains(flyout) && flyout.contains(row))
-                    precondition(flyout.minX == row.minX && flyout.width > row.width)
+                    let center = row.width < 32 ? row.width / 2 : ProfileRowLayout(width: flyout.width, count: 20).firstCenter
+                    precondition(flyout.minX + center == row.midX && flyout.midY == row.midY)
+                    precondition(flyout.minX >= button.midX + 8)
                 }
             }
         }
